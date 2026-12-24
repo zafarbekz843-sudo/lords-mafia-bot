@@ -5,6 +5,7 @@ import { env } from "./lib/env.js";
 import { shuffledRoles } from "./game/roles.js";
 import { tallyVotes } from "./game/voting.js";
 import { rewardForResult } from "./game/economy.js";
+import { supabase } from "./lib/supabase.js";
 
 type P = { id:number; name:string; alive:boolean; role?:any };
 type G = { chat:number; owner:number; phase:string; day:number; players:Map<number,P>; votes:Map<number,number>; trial:Map<number,boolean>; actions:Map<number,number>; timer?:ReturnType<typeof setTimeout>; target?:number; lobbyMessageId?:number };
@@ -133,7 +134,12 @@ bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
  if(p.inventory.includes(item.name)){await c.answerCallbackQuery({text:"Bu buyum sizda bor."});return;}
  if(w.dollars<item.price){await c.answerCallbackQuery({text:"Dollar yetarli emas.",show_alert:true});return;}
  w.dollars-=item.price;p.inventory.push(item.name);
- purchaseHistory.push({buyerId:c.from.id,buyerName:c.from.first_name,username:c.from.username,itemId:item.id,itemName:item.name,price:item.price,purchasedAt:new Date().toISOString(),chatId:c.callbackQuery.message?.chat.id??0});
+ const purchase:PurchaseRecord={buyerId:c.from.id,buyerName:c.from.first_name,username:c.from.username,itemId:item.id,itemName:item.name,price:item.price,purchasedAt:new Date().toISOString(),chatId:c.callbackQuery.message?.chat.id??0};
+ purchaseHistory.push(purchase);
+ if(supabase){
+  const {error}=await supabase.from("shop_purchases").insert({telegram_id:purchase.buyerId,display_name:purchase.buyerName,username:purchase.username??null,item_id:purchase.itemId,item_name:purchase.itemName,price_dollars:purchase.price,chat_id:purchase.chatId,purchased_at:purchase.purchasedAt});
+  if(error)console.error("Purchase audit insert failed:",error.message);
+ }
  await c.answerCallbackQuery({text:"Xarid qilindi!"});
  await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi. Qolgan balans: $"+w.dollars);
 });
@@ -144,17 +150,23 @@ bot.command("sozlamalar",async c=>{
 bot.callbackQuery(/^admin:purchases:(\d+|stats)$/,async c=>{
  const chatId=c.callbackQuery.message!.chat.id;
  if(!await canAdmin(c.from.id,chatId)){await c.answerCallbackQuery({text:"Ruxsat yo‘q.",show_alert:true});return;}
+ let all:PurchaseRecord[]=[...purchaseHistory];
+ if(supabase){
+  const {data,error}=await supabase.from("shop_purchases").select("telegram_id,display_name,username,item_id,item_name,price_dollars,chat_id,purchased_at").order("purchased_at",{ascending:false}).limit(1000);
+  if(error)console.error("Purchase audit read failed:",error.message);
+  else if(data)all=data.map((x:any)=>({buyerId:Number(x.telegram_id),buyerName:x.display_name,username:x.username??undefined,itemId:x.item_id,itemName:x.item_name,price:Number(x.price_dollars),chatId:Number(x.chat_id??0),purchasedAt:x.purchased_at}));
+ }
  if(c.match[1]==="stats"){
-  const total=purchaseHistory.length,amount=purchaseHistory.reduce((sum,x)=>sum+x.price,0),unique=new Set(purchaseHistory.map(x=>x.buyerId)).size;
+  const total=all.length,amount=all.reduce((sum,x)=>sum+x.price,0),unique=new Set(all.map(x=>x.buyerId)).size;
   await c.answerCallbackQuery();
-  await c.editMessageText("📊 XARIDLAR STATISTIKASI\n🧾 Jami xarid: "+total+"\n💰 Jami tushum: $"+amount+"\n👥 Xarid qilganlar: "+unique+"\n\nEslatma: tarix hozircha server xotirasida saqlanadi.");
+  await c.editMessageText("📊 XARIDLAR STATISTIKASI\n🧾 Jami xarid: "+total+"\n💰 Jami tushum: $"+amount+"\n👥 Xarid qilganlar: "+unique);
   return;
  }
- const page=Number(c.match[1]),size=10,rows=[...purchaseHistory].reverse().slice(page*size,(page+1)*size),pages=Math.max(1,Math.ceil(purchaseHistory.length/size));
+ const page=Number(c.match[1]),size=10,rows=all.slice(page*size,(page+1)*size),pages=Math.max(1,Math.ceil(all.length/size));
  const body=rows.length?rows.map((x,i)=>(page*size+i+1)+". "+safe(x.buyerName)+(x.username?" (@"+safe(x.username)+")":"")+"\n🆔 "+x.buyerId+"\n🛒 "+safe(x.itemName)+" — $"+x.price+"\n🕒 "+new Date(x.purchasedAt).toLocaleString("uz-UZ",{timeZone:"Asia/Tashkent"})+" (Toshkent)").join("\n\n"):"Hozircha xaridlar yo‘q.";
- const kb=new InlineKeyboard();if(page>0)kb.text("⬅️ Oldingi","admin:purchases:"+(page-1));if((page+1)*size<purchaseHistory.length)kb.text("Keyingi ➡️","admin:purchases:"+(page+1));kb.row().text("📊 Statistika","admin:purchases:stats");
+ const kb=new InlineKeyboard();if(page>0)kb.text("⬅️ Oldingi","admin:purchases:"+(page-1));if((page+1)*size<all.length)kb.text("Keyingi ➡️","admin:purchases:"+(page+1));kb.row().text("📊 Statistika","admin:purchases:stats");
  await c.answerCallbackQuery();
- await c.editMessageText("🛍 XARIDLAR TARIXI\nSahifa "+(page+1)+"/"+pages+"\n\n"+body+"\n\n⚠️ Server qayta ishga tushsa, tarix hozircha tozalanadi.",{reply_markup:kb});
+ await c.editMessageText("🛍 XARIDLAR TARIXI\nSahifa "+(page+1)+"/"+pages+"\n\n"+body,{reply_markup:kb});
 });
 bot.command("givawey",async c=>{
  if(c.chat.type==="private"){await c.reply("Giveaway guruhda ochiladi.");return;}
