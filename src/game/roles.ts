@@ -50,14 +50,28 @@ export const ROLES: RoleDefinition[] = [
   { key: "qotil", name: "Qotil", team: "solo", description: "Tirik qolsa g‘alaba qiladi.", action: "kill" }
 ];
 
+function shuffle<T>(items: T[], random: () => number): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [result[i], result[j]] = [result[j]!, result[i]!];
+  }
+  return result;
+}
+
 export function shuffledRoles(playerCount: number, random = Math.random): RoleDefinition[] {
   if (!Number.isInteger(playerCount) || playerCount < 4 || playerCount > 40) {
     throw new RangeError("O‘yinchilar soni 4 dan 40 gacha bo‘lishi kerak.");
   }
-  const pool = [...ROLES];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+
+  // Solo roles stay disabled until their independent win conditions are implemented.
+  const mafiaCount = Math.max(1, Math.ceil(playerCount / 4));
+  const mafiaPool = shuffle(ROLES.filter(role => role.team === "mafia"), random);
+  const townPool = shuffle(ROLES.filter(role => role.team === "town"), random);
+  const don = mafiaPool.find(role => role.key === "don");
+  if (!don || mafiaCount > mafiaPool.length || playerCount - mafiaCount > townPool.length) {
+    throw new Error("Bu o‘yinchilar soni uchun rollar tarkibi mavjud emas.");
   }
-  return pool.slice(0, playerCount);
+  const selectedMafia = [don, ...mafiaPool.filter(role => role.key !== "don").slice(0, mafiaCount - 1)];
+  return shuffle([...selectedMafia, ...townPool.slice(0, playerCount - mafiaCount)], random);
 }
