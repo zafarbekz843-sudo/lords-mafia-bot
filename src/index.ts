@@ -44,7 +44,7 @@ const giveaways = new Map<string,Giveaway>();
 type PurchaseRecord = { buyerId:number; buyerName:string; username?:string; itemId:string; itemName:string; price:number; purchasedAt:string; chatId:number };
 const purchaseHistory: PurchaseRecord[] = [];
 type ShopItem = {id:string;name:string;price:number;currency:"dollars"|"diamonds";description:string};
-const shopItems:ShopItem[] = [
+let shopItems:ShopItem[] = [
  {id:"documents",name:"📁 Hujjatlar",price:100,currency:"dollars",description:"Rolingizni tekshirishmoqchi bo‘lsa, soxta hujjatlar bilan himoyalaning."},
  {id:"shield",name:"🛡 Himoya",price:90,currency:"dollars",description:"Bir marta hayotingizni saqlab qoladi."},
  {id:"vote_shield",name:"⚖️ Ovozdan himoya",price:1,currency:"diamonds",description:"Kunduzi osishga ovoz berishsa, bir marta saqlaydi."},
@@ -56,6 +56,20 @@ const shopItems:ShopItem[] = [
  {id:"slip_shield",name:"🪤 Sirpanishdan himoya",price:25,currency:"dollars",description:"Konchi sifatida sirpanib halok bo‘lishdan saqlaydi."},
  {id:"hero_shield",name:"🔰 Geroydan himoya",price:2,currency:"diamonds",description:"Geroy hujumidan omon qoladi."}
 ];
+
+type MafiaSettings = { game:{day_seconds:number;night_seconds:number;vote_seconds:number;trial_seconds:number;lobby_max_players:number}; economy:{diamond_to_dollar:number;channel_reward_multiplier:number} };
+const mafiaSettings:MafiaSettings={game:{day_seconds:150,night_seconds:120,vote_seconds:30,trial_seconds:15,lobby_max_players:40},economy:{diamond_to_dollar:1000,channel_reward_multiplier:2}};
+async function loadAdminConfig(){
+ if(!supabase)return;
+ const [{data:settings,error:se},{data:items,error:ie}]=await Promise.all([
+  supabase.from("mafia_app_settings").select("key,value"),
+  supabase.from("mafia_shop_items").select("id,name,description,price,currency,enabled").order("sort_order")
+ ]);
+ if(se)console.error("Settings load failed:",se.message);
+ else for(const row of settings||[]){if(row.key==="game")Object.assign(mafiaSettings.game,row.value);if(row.key==="economy")Object.assign(mafiaSettings.economy,row.value);}
+ if(ie)console.error("Shop load failed:",ie.message);
+ else if(items?.length)shopItems=items.filter((x:any)=>x.enabled).map((x:any)=>({id:x.id,name:x.name,description:x.description,price:Number(x.price),currency:x.currency}));
+}
 const chestLastOpened = new Map<number,number>();
 const vipUntil = new Map<number,number>();
 const chestPending = new Set<number>();
@@ -321,6 +335,53 @@ const server=createServer(async(req,res)=>{
  }
  if(pathname==="/admin/logout"){const token=sessionToken(req);adminSessions.delete(token);res.writeHead(303,{location:"/admin/login","set-cookie":"lords_admin=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"});res.end();return;}
  if(pathname==="/admin"||pathname==="/admin/"){if(!requireAdmin(req,res))return;res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(adminHtml);return;}
+
+ if(pathname==="/admin/api/config"&&req.method==="GET"){
+  if(!requireAdmin(req,res))return;
+  const {data:settings,error:se}=supabase?await supabase.from("mafia_app_settings").select("key,value"):({data:[],error:null} as any);
+  const {data:items,error:ie}=supabase?await supabase.from("mafia_shop_items").select("id,name,description,price,currency,enabled").order("sort_order"):({data:shopItems,error:null} as any);
+  if(se||ie){res.writeHead(500,{"content-type":"application/json"});res.end(JSON.stringify({error:"Supabase ma’lumotlarini o‘qib bo‘lmadi."}));return;}
+  const out={game:mafiaSettings.game,economy:mafiaSettings.economy,items:items||shopItems};
+  res.writeHead(200,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(out));return;
+ }
+ if(pathname==="/admin/api/config"&&req.method==="POST"){
+  if(!requireAdmin(req,res))return;
+  if(!supabase){res.writeHead(503,{"content-type":"application/json"});res.end(JSON.stringify({error:"Supabase ulanmagan."}));return;}
+  let raw="";for await(const chunk of req)raw+=chunk.toString();
+  try{
+   const body=JSON.parse(raw||"{}");
+   const valid=(v:any,min:number,max:number)=>Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max;
+   if(!body.game||!valid(body.game.day_seconds,30,3600)||!valid(body.game.night_seconds,30,3600)||!valid(body.game.vote_seconds,10,600)||!valid(body.game.trial_seconds,5,300)||!valid(body.game.lobby_max_players,4,100)||!body.economy||!valid(body.economy.diamond_to_dollar,1,1000000)||!valid(body.economy.channel_reward_multiplier,1,5)||!Array.isArray(body.items))throw new Error("Sozlamalar qiymati noto‘g‘ri.");
+   const items=body.items.map((x:any,i:number)=>{if(!/^[a-z0-9_]{2,40}$/.test(String(x.id))||!String(x.name||"").trim()||!valid(x.price,0,100000000)||!["dollars","diamonds"].includes(x.currency))throw new Error("Do‘kon mahsuloti ma’lumotlari noto‘g‘ri.");return {id:String(x.id),name:String(x.name).slice(0,80),description:String(x.description||"").slice(0,300),price:Number(x.price),currency:x.currency,enabled:x.enabled!==false,sort_order:i};});
+   const {error:e1}=await supabase.from("mafia_app_settings").upsert([{key:"game",value:body.game,updated_at:new Date().toISOString()},{key:"economy",value:body.economy,updated_at:new Date().toISOString()}]);
+   if(e1)throw e1;
+   const {error:e2}=await supabase.from("mafia_shop_items").upsert(items);
+   if(e2)throw e2;
+   const ids=items.map((x:any)=>x.id);
+   if(ids.length){const {error:e3}=await supabase.from("mafia_shop_items").delete().not("id","in","("+ids.map((x:string)=>'"'+x+'"').join(",")+")");if(e3)throw e3;}
+   else {const {error:e3}=await supabase.from("mafia_shop_items").delete().neq("id","");if(e3)throw e3;}
+   Object.assign(mafiaSettings.game,body.game);Object.assign(mafiaSettings.economy,body.economy);
+   shopItems=items.filter((x:any)=>x.enabled).map((x:any)=>({id:x.id,name:x.name,description:x.description,price:x.price,currency:x.currency}));
+   res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true}));return;
+  }catch(e){res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:(e as Error).message||"Saqlashda xatolik"}));return;}
+ }
+ if(pathname==="/admin/api/channels"&&req.method==="GET"){
+  if(!requireAdmin(req,res))return;
+  const {data,error}=supabase?await supabase.from("mafia_required_channels").select("id,chat_id,title,invite_url,enabled,reward_multiplier").order("id"):({data:[],error:null} as any);
+  if(error){res.writeHead(500,{"content-type":"application/json"});res.end(JSON.stringify({error:"Kanallarni yuklab bo‘lmadi."}));return;}
+  res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({channels:data||[]}));return;
+ }
+ if(pathname==="/admin/api/channels"&&req.method==="POST"){
+  if(!requireAdmin(req,res))return;
+  if(!supabase){res.writeHead(503,{"content-type":"application/json"});res.end(JSON.stringify({error:"Supabase ulanmagan."}));return;}
+  let raw="";for await(const chunk of req)raw+=chunk.toString();
+  try{const body=JSON.parse(raw||"{}");if(!Array.isArray(body.channels))throw new Error("Kanallar ro‘yxati noto‘g‘ri.");
+   const rows=body.channels.map((x:any)=>{if(!String(x.chat_id||"").trim()||!String(x.title||"").trim()||!/^https:\/\//.test(String(x.invite_url||""))||!Number.isFinite(Number(x.reward_multiplier))||Number(x.reward_multiplier)<1||Number(x.reward_multiplier)>5)throw new Error("Kanal ma’lumotlarini tekshiring.");return {chat_id:String(x.chat_id).trim(),title:String(x.title).slice(0,100),invite_url:String(x.invite_url).slice(0,500),enabled:x.enabled!==false,reward_multiplier:Number(x.reward_multiplier)};});
+   const {error:del}=await supabase.from("mafia_required_channels").delete().neq("id",0);if(del)throw del;
+   if(rows.length){const {error:ins}=await supabase.from("mafia_required_channels").insert(rows);if(ins)throw ins;}
+   res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true}));return;
+  }catch(e){res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:(e as Error).message||"Saqlashda xatolik"}));return;}
+ }
  if(pathname==="/admin/api"){
   if(!requireAdmin(req,res))return;
   let purchases:PurchaseRecord[]=[...purchaseHistory];
@@ -331,6 +392,6 @@ const server=createServer(async(req,res)=>{
  if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}
  res.writeHead(404);res.end("not found");
 });
-server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);await bot.api.setMyCommands([{command:"start",description:"Botni ishga tushirish"},{command:"game",description:"O‘yinni boshlash uchun lobby"},{command:"startgame",description:"O‘yinni boshlash"},{command:"profil",description:"Profil va balans"},{command:"dokon",description:"O‘yin do‘koni"},{command:"geroy",description:"Geroy darajasi va kuchaytirish"},{command:"sandiq",description:"Super sandiq va VIP"},{command:"money",description:"Dollar balansi"},{command:"give",description:"Olmos yuborish"},{command:"para",description:"Para so‘rovi"},{command:"mypara",description:"Para juftingiz"},{command:"dpara",description:"Parani bekor qilish"},{command:"help",description:"Buyruqlar ro‘yxati"}]);await bot.api.setChatMenuButton({menu_button:{type:"commands"}});if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
+server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);await loadAdminConfig();await bot.api.setMyCommands([{command:"start",description:"Botni ishga tushirish"},{command:"game",description:"O‘yinni boshlash uchun lobby"},{command:"startgame",description:"O‘yinni boshlash"},{command:"profil",description:"Profil va balans"},{command:"dokon",description:"O‘yin do‘koni"},{command:"geroy",description:"Geroy darajasi va kuchaytirish"},{command:"sandiq",description:"Super sandiq va VIP"},{command:"money",description:"Dollar balansi"},{command:"give",description:"Olmos yuborish"},{command:"para",description:"Para so‘rovi"},{command:"mypara",description:"Para juftingiz"},{command:"dpara",description:"Parani bekor qilish"},{command:"help",description:"Buyruqlar ro‘yxati"}]);await bot.api.setChatMenuButton({menu_button:{type:"commands"}});if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
 process.once("SIGINT",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
 process.once("SIGTERM",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
