@@ -56,7 +56,95 @@ function profile(id:number){
 function paraPairText(pair:ParaPair){
   return "❤️ PARA\\n"+safe(pair.aName)+" 🤝 "+safe(pair.bName);
 }
-const server=createServer(async(req,res)=>{if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}res.writeHead(404);res.end("not found");});
+
+function profile(id:number){if(!profiles.has(id))profiles.set(id,{games:0,wins:0,losses:0,inventory:[]});return profiles.get(id)!;}
+function paraPairText(pair:ParaPair){return "❤️ PARA\\n"+safe(pair.aName)+" 🤝 "+safe(pair.bName);}
+bot.command("profil",async c=>{
+ const u=c.from!,w=wallet(u.id),p=profile(u.id),pair=paraByUser.get(u.id);
+ await c.reply("👤 "+safe(u.first_name)+" PROFILI\\n🆔 ID: "+u.id+"\\n💰 $"+w.dollars+" | 💎 "+w.diamonds+"\\n🎮 O‘yinlar: "+p.games+"\\n🏆 G‘alabalar: "+p.wins+"\\n📉 Mag‘lubiyatlar: "+p.losses+"\\n🎒 Inventar: "+(p.inventory.join(", ")||"bo‘sh")+"\\n"+(pair?"❤️ Para: "+safe(pair.a===u.id?pair.bName:pair.aName):"💔 Sizda para yo‘q."));
+});
+bot.command("para",async c=>{
+ const from=c.from!,to=c.message?.reply_to_message?.from;
+ if(c.chat.type==="private"||!to||to.is_bot||to.id===from.id){await c.reply("❤️ Guruhda boshqa odamning xabariga Reply qilib /para yozing.");return;}
+ if(paraByUser.has(from.id)||paraByUser.has(to.id)){await c.reply("💔 Siz yoki u foydalanuvchi allaqachon para munosabatida.");return;}
+ if(paraRequests.has(to.id)){await c.reply("Bu foydalanuvchiga allaqachon para so‘rovi yuborilgan.");return;}
+ const req:ParaRequest={from:from.id,to:to.id,chat:c.chat.id,messageId:0,fromName:from.first_name,toName:to.first_name};
+ try{
+  const sent=await bot.api.sendMessage(to.id,"❤️ PARA SO‘ROVI\\n\\n"+safe(from.first_name)+" sizga para so‘rovi yubordi!",{reply_markup:new InlineKeyboard().text("🤝 Qabul qilish","para_accept:"+from.id).text("💔 Bekor qilish","para_decline:"+from.id)});
+  req.messageId=sent.message_id;paraRequests.set(to.id,req);
+  await c.reply("❤️ "+safe(to.first_name)+" ga para so‘rovi yuborildi.");
+ }catch{await c.reply("Bu foydalanuvchi botga hali /start yubormagan. Avval botni ochib /start bosishi kerak.");}
+});
+bot.callbackQuery(/^para_(accept|decline):(\\d+)$/,async c=>{
+ const req=paraRequests.get(c.from.id),fromId=Number(c.match[2]);
+ if(!req||req.from!==fromId||req.to!==c.from.id){await c.answerCallbackQuery({text:"Bu so‘rov sizga tegishli emas yoki eskirgan.",show_alert:true});return;}
+ paraRequests.delete(c.from.id);
+ if(c.match[1]==="accept"){
+  if(paraByUser.has(req.from)||paraByUser.has(req.to)){await c.answerCallbackQuery({text:"Tomonlardan birida para bor.",show_alert:true});return;}
+  const pair:ParaPair={a:req.from,b:req.to,chat:req.chat,aName:req.fromName,bName:req.toName};
+  paraByUser.set(pair.a,pair);paraByUser.set(pair.b,pair);
+  await c.answerCallbackQuery({text:"Para qabul qilindi ❤️"});
+  await c.editMessageText("❤️ Para so‘rovi qabul qilindi!");
+  await bot.api.sendMessage(req.chat,paraPairText(pair));
+ }else{
+  await c.answerCallbackQuery({text:"So‘rov bekor qilindi 💔"});
+  await c.editMessageText("💔 "+safe(req.fromName)+" ning para so‘rovi rad etildi.");
+  await bot.api.sendMessage(req.chat,"💔 "+safe(req.toName)+", sizning para so‘rovingiz bekor qilindi.");
+ }
+});
+bot.command("mypara",async c=>{
+ const pair=paraByUser.get(c.from!.id);
+ if(!pair){await c.reply("💔 Sizda para yo‘q.");return;}
+ await c.reply("❤️ Sizning parangiz: "+safe(pair.a===c.from!.id?pair.bName:pair.aName)+" 🤝");
+});
+bot.command("dpara",async c=>{
+ const pair=paraByUser.get(c.from!.id);
+ if(!pair){await c.reply("💔 Sizda para yo‘q. /dpara faqat parasi borlar uchun.");return;}
+ paraByUser.delete(pair.a);paraByUser.delete(pair.b);
+ await c.reply("💔 Para munosabatingiz bekor qilindi.");
+ await bot.api.sendMessage(pair.chat,"💔 "+safe(pair.aName)+" va "+safe(pair.bName)+" para munosabatini bekor qildi.").catch(()=>{});
+ await bot.api.sendMessage(pair.a===c.from!.id?pair.b:pair.a,"💔 Para juftingiz munosabatni bekor qildi.").catch(()=>{});
+});
+bot.command("dokon",async c=>{
+ const w=wallet(c.from!.id),kb=new InlineKeyboard();
+ for(const item of shopItems)kb.text(item.name+" — $"+item.price,"shop:"+item.id).row();
+ await c.reply("🛍 LORDS CLUB DO‘KONI\\n💰 Balans: $"+w.dollars+" | 💎 "+w.diamonds+"\\nXarid uchun buyumni tanlang:",{reply_markup:kb});
+});
+bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
+ const item=shopItems.find(x=>x.id===c.match[1]),w=wallet(c.from.id);
+ if(!item){await c.answerCallbackQuery({text:"Buyum topilmadi."});return;}
+ const p=profile(c.from.id);
+ if(p.inventory.includes(item.name)){await c.answerCallbackQuery({text:"Bu buyum sizda bor."});return;}
+ if(w.dollars<item.price){await c.answerCallbackQuery({text:"Dollar yetarli emas.",show_alert:true});return;}
+ w.dollars-=item.price;p.inventory.push(item.name);
+ await c.answerCallbackQuery({text:"Xarid qilindi!"});
+ await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi. Qolgan balans: $"+w.dollars);
+});
+bot.command("givawey",async c=>{
+ if(c.chat.type==="private"){await c.reply("Giveaway guruhda ochiladi.");return;}
+ const prize=(c.match?.trim()||"").slice(0,120);
+ if(!prize){await c.reply("Foydalanish: /givawey <sovrin>");return;}
+ const id=String(Date.now())+"_"+c.from!.id,g:Giveaway={id,chat:c.chat.id,creator:c.from!.id,prize,participants:new Set(),active:true};
+ giveaways.set(id,g);
+ const sent=await c.reply("🎁 LORDS CLUB GIVEAWAY\\n🏆 Sovrin: "+safe(prize)+"\\n👥 Qatnashchilar: 0",{reply_markup:new InlineKeyboard().text("🎉 Qatnashish","gw_join:"+id)});
+ g.messageId=sent.message_id;
+});
+bot.callbackQuery(/^gw_join:(.+)$/,async c=>{
+ const g=giveaways.get(c.match[1]);
+ if(!g||!g.active){await c.answerCallbackQuery({text:"Giveaway yakunlangan."});return;}
+ g.participants.add(c.from.id);await c.answerCallbackQuery({text:"Qatnashdingiz!"});
+ try{await c.editMessageText("🎁 LORDS CLUB GIVEAWAY\\n🏆 "+safe(g.prize)+"\\n👥 Qatnashchilar: "+g.participants.size,{reply_markup:new InlineKeyboard().text("🎉 Qatnashish","gw_join:"+g.id)});}catch{}
+});
+bot.command("endgivawey",async c=>{
+ const g=[...giveaways.values()].filter(x=>x.chat===c.chat.id&&x.active&&x.creator===c.from!.id).at(-1);
+ if(!g){await c.reply("Faol giveaway topilmadi.");return;}
+ g.active=false;const ids=[...g.participants];
+ if(!ids.length){await c.reply("🎁 Giveaway yakunlandi, qatnashchilar bo‘lmadi.");return;}
+ const winner=ids[Math.floor(Math.random()*ids.length)],user=await bot.api.getChat(winner).catch(()=>null);
+ const name=user&&"first_name" in user?user.first_name:String(winner);
+ await c.reply("🏆 GIVEAWAY YAKUNLANDI\\n🎁 "+safe(g.prize)+"\\n🥇 G‘olib: "+safe(name));
+});
+\nconst server=createServer(async(req,res)=>{if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}res.writeHead(404);res.end("not found");});
 server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
 process.once("SIGINT",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
 process.once("SIGTERM",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
