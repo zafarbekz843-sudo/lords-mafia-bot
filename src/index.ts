@@ -61,9 +61,8 @@ let shopItems:ShopItem[] = [
  {id:"hero_shield",name:"🔰 Geroydan himoya",price:2,currency:"diamonds",description:"Geroy hujumidan omon qoladi."}
 ];
 
-type RoleConfig = {key:string;name:string;team:"town"|"mafia"|"solo";description:string;action?:string;enabled:boolean;random_enabled:boolean;min_players:number};
-type MafiaSettings = { game:{day_seconds:number;night_seconds:number;vote_seconds:number;trial_seconds:number;lobby_max_players:number}; economy:{diamond_to_dollar:number;channel_reward_multiplier:number}; roles:RoleConfig[] };
-const mafiaSettings:MafiaSettings={game:{day_seconds:150,night_seconds:120,vote_seconds:30,trial_seconds:15,lobby_max_players:40},economy:{diamond_to_dollar:1000,channel_reward_multiplier:2},roles:[]};
+type MafiaSettings = { game:{day_seconds:number;night_seconds:number;vote_seconds:number;trial_seconds:number;lobby_max_players:number}; economy:{diamond_to_dollar:number;channel_reward_multiplier:number} };
+const mafiaSettings:MafiaSettings={game:{day_seconds:150,night_seconds:120,vote_seconds:30,trial_seconds:15,lobby_max_players:40},economy:{diamond_to_dollar:1000,channel_reward_multiplier:2}};
 async function loadAdminConfig(){
  if(!supabase)return;
  const [{data:settings,error:se},{data:items,error:ie}]=await Promise.all([
@@ -71,7 +70,7 @@ async function loadAdminConfig(){
   supabase.from("mafia_shop_items").select("id,name,description,price,currency,enabled").order("sort_order")
  ]);
  if(se)console.error("Settings load failed:",se.message);
- else for(const row of settings||[]){if(row.key==="game")Object.assign(mafiaSettings.game,row.value);if(row.key==="economy")Object.assign(mafiaSettings.economy,row.value);if(row.key==="roles"&&Array.isArray(row.value))mafiaSettings.roles=row.value;}
+ else for(const row of settings||[]){if(row.key==="game")Object.assign(mafiaSettings.game,row.value);if(row.key==="economy")Object.assign(mafiaSettings.economy,row.value);}
  if(ie)console.error("Shop load failed:",ie.message);
  else if(items?.length)shopItems=items.filter((x:any)=>x.enabled).map((x:any)=>({id:x.id,name:x.name,description:x.description,price:Number(x.price),currency:x.currency}));
 }
@@ -95,18 +94,10 @@ const clear = (g:G) => { if(g.timer) clearTimeout(g.timer); g.timer=undefined; }
 const admin = (id:number,g:G) => admins.has(id)||g.owner===id;
 async function canAdmin(userId:number,chatId:number):Promise<boolean>{if(admins.has(userId))return true;if(chatId>=0)return false;try{const m=await bot.api.getChatMember(chatId,userId);return m.status==="creator"||m.status==="administrator";}catch{return false;}}
 const targets = (g:G,tag:string,exclude?:number) => { const kb=new InlineKeyboard(); let i=0; for(const p of alive(g)){if(p.id===exclude)continue;kb.text(p.name.slice(0,22),tag+":"+p.id);if(++i%2===0)kb.row();}return kb; };
-function lobbyText(g:G){const list=[...g.players.values()].map(p=>`<a href="tg://user?id=${p.id}">${safe(p.name)}</a>`).join("
-")||"Hali hech kim yo‘q.";return "♛ LORDS CLUB MAFIA
-🟢 RO‘YXATDAN O‘TISH DAVOM ETMOQDA
-
-"+list+"
-
-👥 "+g.players.size+"/40";}
+function lobbyText(g:G){const list=[...g.players.values()].map(p=>`<a href="tg://user?id=${p.id}">${safe(p.name)}</a>`).join("\n")||"Hali hech kim yo‘q.";return "♛ LORDS CLUB MAFIA\n🟢 RO‘YXATDAN O‘TISH DAVOM ETMOQDA\n\n"+list+"\n\n👥 "+g.players.size+"/40";}
 async function refreshLobby(g:G){if(!g.lobbyMessageId)return;try{const me=await bot.api.getMe();await bot.api.editMessageText(g.chat,g.lobbyMessageId,lobbyText(g),{parse_mode:"HTML",reply_markup:new InlineKeyboard().url("🎮 Qo‘shilish","https://t.me/"+me.username+"?start=join_"+g.chat)});}catch(e){console.error("Lobby update failed",e);}}
 
-async function end(g:G,team:string){clear(g);g.phase="finished";const win=alive(g).filter(p=>team==="draw"||p.role?.team===team);const channels=await requiredChannels();for(const p of g.players.values()){const won=win.some(x=>x.id===p.id);const subscribed=channels.length?await isSubscribed(p.id,channels):false;const multiplier=subscribed?Math.max(mafiaSettings.economy.channel_reward_multiplier,...channels.map((x:any)=>Number(x.reward_multiplier)||1)):1;wallet(p.id).dollars+=Math.round(rewardForResult(won,false)*multiplier);const stats=profile(p.id);stats.games++;if(won)stats.wins++;else stats.losses++;}await bot.api.sendMessage(g.chat,"🏁 O‘YIN TUGADI
-G‘olib tomon: "+team+"
-G‘oliblar $10, qolganlar $5 oldi.");games.delete(g.chat);}
+async function end(g:G,team:string){clear(g);g.phase="finished";const win=alive(g).filter(p=>team==="draw"||p.role?.team===team);const channels=await requiredChannels();for(const p of g.players.values()){const won=win.some(x=>x.id===p.id);const subscribed=channels.length?await isSubscribed(p.id,channels):false;const multiplier=subscribed?Math.max(mafiaSettings.economy.channel_reward_multiplier,...channels.map((x:any)=>Number(x.reward_multiplier)||1)):1;wallet(p.id).dollars+=Math.round(rewardForResult(won,false)*multiplier);const stats=profile(p.id);stats.games++;if(won)stats.wins++;else stats.losses++;}await bot.api.sendMessage(g.chat,"🏁 O‘YIN TUGADI\nG‘olib tomon: "+team+"\nG‘oliblar $10, qolganlar $5 oldi.");games.delete(g.chat);}
 async function check(g:G){const ps=alive(g),m=ps.filter(p=>p.role?.team==="mafia").length,t=ps.filter(p=>p.role?.team==="town").length;if(m===0&&t){await end(g,"town");return true;}if(m>=t&&m){await end(g,"mafia");return true;}if(ps.length<=1){await end(g,"solo");return true;}return false;}
 function later(g:G,ms:number,fn:()=>Promise<void>){clear(g);g.timer=setTimeout(()=>{void fn().catch(console.error);},ms);}
 async function night(g:G){g.phase="night";g.actions.clear();await bot.api.sendMessage(g.chat,"🌙 KECHA. Faol rollar shaxsiy xabardagi nishonni tanlaydi. "+Math.round(mafiaSettings.game.night_seconds/60)+" daqiqa.");for(const p of alive(g)){if(p.role?.action){if(p.role.key==="hero"){const level=heroLevel(p.id),limit=level>=5?Infinity:level===4?5:level===3?3:level===2?1:0,used=g.heroUses.get(p.id)||0;if(used>=limit)continue;}try{const kb=targets(g,"act",p.id);await bot.api.sendMessage(p.id,"🌙 "+p.role.name+" — nishonni tanlang:",{reply_markup:kb});}catch{}}}later(g,mafiaSettings.game.night_seconds*1000,async()=>{
@@ -129,54 +120,26 @@ async function night(g:G){g.phase="night";g.actions.clear();await bot.api.sendMe
  if(!(await check(g))){g.day++;await day(g);}
 });}
 async function day(g:G){g.phase="day";await bot.api.sendMessage(g.chat,"☀️ "+g.day+"-KUN. Muhokama uchun "+Math.floor(mafiaSettings.game.day_seconds/60)+" daqiqa "+(mafiaSettings.game.day_seconds%60)+" soniya.");later(g,mafiaSettings.game.day_seconds*1000,async()=>{g.phase="vote";g.votes.clear();await bot.api.sendMessage(g.chat,"🗳 Kimni chiqaramiz? "+mafiaSettings.game.vote_seconds+" soniya.",{reply_markup:targets(g,"vote")});later(g,mafiaSettings.game.vote_seconds*1000,async()=>{const r=tallyVotes([...g.votes].map(([voterId,targetId])=>({voterId,targetId})));if(!r.winnerId||r.tied){await bot.api.sendMessage(g.chat,"⚖️ Ovoz teng. Hech kim chiqarilmadi.");await night(g);return;}g.target=r.winnerId;g.phase="trial";g.trial.clear();await bot.api.sendMessage(g.chat,"⚖️ "+safe(g.players.get(g.target)!.name)+" osilsinmi? "+mafiaSettings.game.trial_seconds+" soniya.",{reply_markup:new InlineKeyboard().text("👍 Ha","trial:y").text("👎 Yo‘q","trial:n")});later(g,mafiaSettings.game.trial_seconds*1000,async()=>{const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;const p=g.players.get(g.target!);if(yes>no&&p){p.alive=false;await bot.api.sendMessage(g.chat,"☠️ "+safe(p.name)+" osildi. Roli: "+p.role?.name);}else await bot.api.sendMessage(g.chat,"🕊 Hech kim osilmadi.");if(!(await check(g)))await night(g);});});});}
-async function begin(g:G){const ps=alive(g);if(ps.length<4)throw Error("Kamida 4 o‘yinchi kerak.");for(const n of [3,2,1]){await bot.api.sendMessage(g.chat,"⏳ "+n+"...");await new Promise(r=>setTimeout(r,1000));}const rs=shuffledRoles(ps.length,Math.random,mafiaSettings.roles.length?mafiaSettings.roles:undefined);ps.forEach((p,i)=>{p.role=rs[i];if(rs[i]!.team==="town"&&heroLevel(p.id)>0){p.role={key:"hero",name:"🥷 Geroy",team:"town",description:"Faqat Mafiya a’zosini yo‘q qiladi. Hujum limiti darajangizga bog‘liq.",action:"hero_attack"};}});g.heroUses.clear();g.day=1;for(const p of ps){try{const mafia=p.role.team==="mafia"?ps.filter(x=>x.role?.team==="mafia"&&x.id!==p.id).map(x=>x.name).join(", "):"";await bot.api.sendMessage(p.id,"♛ LORDS CLUB MAFIA
-Rolingiz: "+p.role.name+"
-"+p.role.description+(mafia?"
-Mafia sheriklari: "+mafia:""));}catch{}}await day(g);}
-bot.command("start",async c=>{const arg=c.match?.trim()||"";if(c.chat.type==="private"&&arg.startsWith("join_")){const id=Number(arg.slice(5)),g=games.get(id);if(!g||g.phase!=="lobby"){await c.reply("Lobby faol emas.");return;}const u=c.from!;const channels=await requiredChannels();if(channels.length&&!await isSubscribed(u.id,channels)){const kb=new InlineKeyboard();for(const ch of channels)kb.url("📢 "+ch.title,ch.invite_url).row();kb.text("🔄 Obunani tekshirish","subcheck:"+id);await c.reply("🔒 O‘yinga qo‘shilish uchun avval quyidagi kanallarga obuna bo‘ling, keyin tekshirish tugmasini bosing.",{reply_markup:kb});return;}if(!await addLobbyPlayer(id,u)){await c.reply("Lobby to‘la yoki ro‘yxatdan o‘tish yopilgan.");return;}await c.reply("✅ Ro‘yxatga qo‘shildingiz.");return;}await c.reply("♛ LORDS CLUB MAFIA
-Guruhda /game yozib lobby oching. Avval botga /start yuboring.");});
+async function begin(g:G){const ps=alive(g);if(ps.length<4)throw Error("Kamida 4 o‘yinchi kerak.");for(const n of [3,2,1]){await bot.api.sendMessage(g.chat,"⏳ "+n+"...");await new Promise(r=>setTimeout(r,1000));}const rs=shuffledRoles(ps.length);ps.forEach((p,i)=>{p.role=rs[i];if(rs[i]!.team==="town"&&heroLevel(p.id)>0){p.role={key:"hero",name:"🥷 Geroy",team:"town",description:"Faqat Mafiya a’zosini yo‘q qiladi. Hujum limiti darajangizga bog‘liq.",action:"hero_attack"};}});g.heroUses.clear();g.day=1;for(const p of ps){try{const mafia=p.role.team==="mafia"?ps.filter(x=>x.role?.team==="mafia"&&x.id!==p.id).map(x=>x.name).join(", "):"";await bot.api.sendMessage(p.id,"♛ LORDS CLUB MAFIA\nRolingiz: "+p.role.name+"\n"+p.role.description+(mafia?"\nMafia sheriklari: "+mafia:""));}catch{}}await day(g);}
+bot.command("start",async c=>{const arg=c.match?.trim()||"";if(c.chat.type==="private"&&arg.startsWith("join_")){const id=Number(arg.slice(5)),g=games.get(id);if(!g||g.phase!=="lobby"){await c.reply("Lobby faol emas.");return;}const u=c.from!;const channels=await requiredChannels();if(channels.length&&!await isSubscribed(u.id,channels)){const kb=new InlineKeyboard();for(const ch of channels)kb.url("📢 "+ch.title,ch.invite_url).row();kb.text("🔄 Obunani tekshirish","subcheck:"+id);await c.reply("🔒 O‘yinga qo‘shilish uchun avval quyidagi kanallarga obuna bo‘ling, keyin tekshirish tugmasini bosing.",{reply_markup:kb});return;}if(!await addLobbyPlayer(id,u)){await c.reply("Lobby to‘la yoki ro‘yxatdan o‘tish yopilgan.");return;}await c.reply("✅ Ro‘yxatga qo‘shildingiz.");return;}await c.reply("♛ LORDS CLUB MAFIA\nGuruhda /game yozib lobby oching. Avval botga /start yuboring.");});
 
 bot.callbackQuery(/^subcheck:(-?\\d+)$/,async c=>{const chatId=Number(c.match[1]),g=games.get(chatId);if(!g||g.phase!=="lobby"){await c.answerCallbackQuery({text:"Lobby faol emas.",show_alert:true});return;}const channels=await requiredChannels();if(channels.length&&!await isSubscribed(c.from.id,channels)){await c.answerCallbackQuery({text:"Hali barcha kanallarga obuna bo‘lmagansiz.",show_alert:true});return;}if(!await addLobbyPlayer(chatId,c.from)){await c.answerCallbackQuery({text:"Lobby to‘la yoki yopilgan.",show_alert:true});return;}await c.answerCallbackQuery({text:"Obuna tasdiqlandi, ro‘yxatga qo‘shildingiz!"});try{await c.editMessageText("✅ Obuna tasdiqlandi. Siz lobbyga qo‘shildingiz.");}catch{}});
-bot.command("help",c=>c.reply("♛ LORDS CLUB — BUYRUQLAR
-/game — lobby
-/startgame — o‘yinni boshlash
-/profil — profil
-/dokon — do‘kon
-/geroy — Geroy darajasi va kuchaytirish
-/sandiq — sandiqlar
-/givawey <sovrin> — giveaway ochish
-/endgivawey — giveaway yakunlash
-/para — Reply orqali ❤️ para so‘rovi
-/dpara — para munosabatini bekor qilish 💔
-/mypara — para juftingiz
-/money — balans / reply orqali dollar
-/give <son> — reply orqali olmos
-/sozlamalar — admin sozlamalari"));
+bot.command("help",c=>c.reply("♛ LORDS CLUB — BUYRUQLAR\n/game — lobby\n/startgame — o‘yinni boshlash\n/profil — profil\n/dokon — do‘kon\n/geroy — Geroy darajasi va kuchaytirish\n/sandiq — sandiqlar\n/givawey <sovrin> — giveaway ochish\n/endgivawey — giveaway yakunlash\n/para — Reply orqali ❤️ para so‘rovi\n/dpara — para munosabatini bekor qilish 💔\n/mypara — para juftingiz\n/money — balans / reply orqali dollar\n/give <son> — reply orqali olmos\n/sozlamalar — admin sozlamalari"));
 bot.command("game",async c=>{if(c.chat.type==="private"){await c.reply("Guruhda ishlating.");return;}const old=games.get(c.chat.id);const saved=await loadRegisteredPlayers(c.chat.id);if(old)clear(old);const players=new Map<number,P>([...saved].map(([id,p])=>[id,{...p,alive:true,role:undefined}]));const g:G={chat:c.chat.id,owner:c.from!.id,phase:"lobby",day:0,players,votes:new Map(),trial:new Map(),actions:new Map(),heroUses:new Map()};games.set(g.chat,g);registeredPlayers.set(g.chat,players);const me=await bot.api.getMe();const sent=await c.reply(lobbyText(g),{parse_mode:"HTML",reply_markup:new InlineKeyboard().url("🎮 Qo‘shilish","https://t.me/"+me.username+"?start=join_"+g.chat)});g.lobbyMessageId=sent.message_id;});
 bot.command("leave",async c=>{const g=games.get(c.chat.id);if(!g||g.phase!=="lobby"){await c.reply("Faol ro‘yxatdan o‘tish yo‘q.");return;}if(!g.players.delete(c.from!.id)){await c.reply("Siz ro‘yxatda emassiz.");return;}registeredPlayers.set(c.chat.id,g.players);await removeRegisteredPlayer(c.chat.id,c.from!.id);await refreshLobby(g);await c.reply("Siz o‘yindan chiqdingiz.");});
 bot.command("startgame",async c=>{const g=games.get(c.chat.id);if(!g||g.phase!=="lobby"){await c.reply("Lobby yo‘q. /game yozing.");return;}if(!admin(c.from!.id,g)){await c.reply("Faqat admin boshlashi mumkin.");return;}try{await begin(g);}catch(e){await c.reply((e as Error).message);}});
-bot.command("money",async c=>{const id=c.from!.id,w=wallet(id),n=Number(c.match?.trim());if(c.message?.reply_to_message&&Number.isSafeInteger(n)&&n>0){const to=c.message.reply_to_message.from?.id;if(!to||to===id||w.dollars<n){await c.reply("Qabul qiluvchi yoki balans noto‘g‘ri.");return;}w.dollars-=n;wallet(to).dollars+=n;await c.reply("$"+n+" yuborildi.");return;}await c.reply("💰 Balans: $"+w.dollars+" | 💎 "+w.diamonds+"
-1💎 = $1000");});
+bot.command("money",async c=>{const id=c.from!.id,w=wallet(id),n=Number(c.match?.trim());if(c.message?.reply_to_message&&Number.isSafeInteger(n)&&n>0){const to=c.message.reply_to_message.from?.id;if(!to||to===id||w.dollars<n){await c.reply("Qabul qiluvchi yoki balans noto‘g‘ri.");return;}w.dollars-=n;wallet(to).dollars+=n;await c.reply("$"+n+" yuborildi.");return;}await c.reply("💰 Balans: $"+w.dollars+" | 💎 "+w.diamonds+"\n1💎 = $1000");});
 bot.command("give",async c=>{const n=Number(c.match?.trim()),to=c.message?.reply_to_message?.from?.id,w=wallet(c.from!.id);if(!to||!Number.isSafeInteger(n)||n<=0||w.diamonds<n){await c.reply("Reply qilib /give <olmos> yozing. Balansni tekshiring.");return;}w.diamonds-=n;wallet(to).diamonds+=n;await c.reply(n+" 💎 yuborildi.");});
 
 bot.callbackQuery(/^vote:(\d+)$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id),id=c.from.id,t=Number(c.match[1]!);if(!g||g.phase!=="vote"||!g.players.get(id)?.alive||!g.players.get(t)?.alive||g.votes.has(id)){await c.answerCallbackQuery({text:"Ovoz qabul qilinmadi."});return;}g.votes.set(id,t);await c.answerCallbackQuery({text:"Ovozingiz qabul qilindi."});});
-bot.callbackQuery(/^trial:([yn])$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id);if(!g||g.phase!=="trial"||!g.players.get(c.from.id)?.alive||g.trial.has(c.from.id)){await c.answerCallbackQuery({text:"Ovoz yopiq yoki takroriy."});return;}g.trial.set(c.from.id,c.match[1]==="y");await c.answerCallbackQuery({text:"Qabul qilindi."});const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;try{await c.editMessageText("⚖️ Sud ovozi
-👍 "+yes+" | 👎 "+no);}catch{}});
+bot.callbackQuery(/^trial:([yn])$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id);if(!g||g.phase!=="trial"||!g.players.get(c.from.id)?.alive||g.trial.has(c.from.id)){await c.answerCallbackQuery({text:"Ovoz yopiq yoki takroriy."});return;}g.trial.set(c.from.id,c.match[1]==="y");await c.answerCallbackQuery({text:"Qabul qilindi."});const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;try{await c.editMessageText("⚖️ Sud ovozi\n👍 "+yes+" | 👎 "+no);}catch{}});
 bot.callbackQuery(/^act:(\d+)$/,async c=>{const g=[...games.values()].find(x=>x.phase==="night"&&x.players.has(c.from.id)),t=Number(c.match[1]),actor=g?.players.get(c.from.id);if(!g||!actor?.alive||!g.players.get(t)?.alive||g.actions.has(c.from.id)){await c.answerCallbackQuery({text:"Harakat qabul qilinmadi."});return;}if(actor.role?.key==="hero"){const level=heroLevel(c.from.id),limit=level>=5?Infinity:level===4?5:level===3?3:level===2?1:0,used=g.heroUses.get(c.from.id)||0;if(used>=limit){await c.answerCallbackQuery({text:"🥷 Hujum limitingiz tugagan.",show_alert:true});return;}g.heroUses.set(c.from.id,used+1);}g.actions.set(c.from.id,t);await c.answerCallbackQuery({text:actor.role?.key==="hero"?"🥷 Hujum urinish hisoblandi!":"Nishon belgilandi."});try{await c.editMessageText("✅ Tanlov saqlandi.");}catch{}});
 
 function profile(id:number){if(!profiles.has(id))profiles.set(id,{games:0,wins:0,losses:0,inventory:[]});return profiles.get(id)!;}
-function paraPairText(pair:ParaPair){return "❤️ PARA
-"+safe(pair.aName)+" 🤝 "+safe(pair.bName);}
+function paraPairText(pair:ParaPair){return "❤️ PARA\n"+safe(pair.aName)+" 🤝 "+safe(pair.bName);}
 bot.command("profil",async c=>{
  const u=c.from!,w=wallet(u.id),p=profile(u.id),pair=paraByUser.get(u.id);
- await c.reply("👤 "+safe(u.first_name)+" PROFILI
-🆔 ID: "+u.id+"
-💰 $"+w.dollars+" | 💎 "+w.diamonds+"
-🎮 O‘yinlar: "+p.games+"
-🏆 G‘alabalar: "+p.wins+"
-📉 Mag‘lubiyatlar: "+p.losses+"
-🎒 Inventar: "+(p.inventory.join(", ")||"bo‘sh")+"
-"+(pair?"❤️ Para: "+safe(pair.a===u.id?pair.bName:pair.aName):"💔 Sizda para yo‘q."));
+ await c.reply("👤 "+safe(u.first_name)+" PROFILI\n🆔 ID: "+u.id+"\n💰 $"+w.dollars+" | 💎 "+w.diamonds+"\n🎮 O‘yinlar: "+p.games+"\n🏆 G‘alabalar: "+p.wins+"\n📉 Mag‘lubiyatlar: "+p.losses+"\n🎒 Inventar: "+(p.inventory.join(", ")||"bo‘sh")+"\n"+(pair?"❤️ Para: "+safe(pair.a===u.id?pair.bName:pair.aName):"💔 Sizda para yo‘q."));
 });
 bot.command("para",async c=>{
  const from=c.from!,to=c.message?.reply_to_message?.from;
@@ -185,9 +148,7 @@ bot.command("para",async c=>{
  if(paraRequests.has(to.id)){await c.reply("Bu foydalanuvchiga allaqachon para so‘rovi yuborilgan.");return;}
  const req:ParaRequest={from:from.id,to:to.id,chat:c.chat.id,messageId:0,fromName:from.first_name,toName:to.first_name};
  try{
-  const sent=await bot.api.sendMessage(to.id,"❤️ PARA SO‘ROVI
-
-"+safe(from.first_name)+" sizga para so‘rovi yubordi!",{reply_markup:new InlineKeyboard().text("🤝 Qabul qilish","para_accept:"+from.id).text("💔 Bekor qilish","para_decline:"+from.id)});
+  const sent=await bot.api.sendMessage(to.id,"❤️ PARA SO‘ROVI\n\n"+safe(from.first_name)+" sizga para so‘rovi yubordi!",{reply_markup:new InlineKeyboard().text("🤝 Qabul qilish","para_accept:"+from.id).text("💔 Bekor qilish","para_decline:"+from.id)});
   req.messageId=sent.message_id;paraRequests.set(to.id,req);
   await c.reply("❤️ "+safe(to.first_name)+" ga para so‘rovi yuborildi.");
  }catch{await c.reply("Bu foydalanuvchi botga hali /start yubormagan. Avval botni ochib /start bosishi kerak.");}
@@ -225,24 +186,10 @@ bot.command("dpara",async c=>{
 function heroLevel(id:number){return heroLevels.get(id)||0;}
 function heroMenuText(id:number){
  const level=heroLevel(id),w=wallet(id);
- if(!level)return "🥷 GEROY
-
-Sizda Geroy yo‘q. Uni /dokon do‘konidan 10 💎 ga xarid qiling.";
+ if(!level)return "🥷 GEROY\n\nSizda Geroy yo‘q. Uni /dokon do‘konidan 10 💎 ga xarid qiling.";
  const next=level<5?heroUpgradeCosts[level+1]:undefined;
- const nextText=next?"
-
-⬆️ Keyingi daraja: "+(level+1)+"-daraja — "+next.price+(next.currency==="dollars"?" 💵":" 💎"):"
-
-👑 Siz maksimal darajadasiz!";
- return "🥷 GEROY — SHAXSIY QAHRAMON
-
-⭐ Daraja: "+level+"/5
-⚔️ O‘yin davomida hujum limiti: "+heroAttackLimits[level]+" ta
-💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+nextText+"
-
-📌 Har bir hujum urinishida limit bittaga kamayadi. Darajalar akkauntingizda saqlanadi."+(level===1?"
-🔒 1-darajada hujum qilish imkoniyati yo‘q.":"")+(level===5?"
-🔥 5-darajada hujumlar cheksiz.":"");
+ const nextText=next?"\n\n⬆️ Keyingi daraja: "+(level+1)+"-daraja — "+next.price+(next.currency==="dollars"?" 💵":" 💎"):"\n\n👑 Siz maksimal darajadasiz!";
+ return "🥷 GEROY — SHAXSIY QAHRAMON\n\n⭐ Daraja: "+level+"/5\n⚔️ O‘yin davomida hujum limiti: "+heroAttackLimits[level]+" ta\n💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+nextText+"\n\n📌 Har bir hujum urinishida limit bittaga kamayadi. Darajalar akkauntingizda saqlanadi."+(level===1?"\n🔒 1-darajada hujum qilish imkoniyati yo‘q.":"")+(level===5?"\n🔥 5-darajada hujumlar cheksiz.":"");
 }
 bot.command("geroy",async c=>{
  const id=c.from!.id,level=heroLevel(id),kb=new InlineKeyboard();
@@ -271,18 +218,13 @@ bot.command("geroysovga",async c=>{
  if(heroLevel(to.id)>0){await c.reply("Bu o‘yinchida allaqachon Geroy bor. Uning darajasi o‘zgarmaydi.");return;}
  if(w.diamonds<heroGiftCost){await c.reply("Sovg‘a uchun 10 💎 kerak.");return;}
  w.diamonds-=heroGiftCost;heroLevels.set(to.id,1);profile(to.id).inventory.push("🥷 Geroy");
- await c.reply("🎁 "+safe(to.first_name)+" ga 1-darajali Geroy sovg‘a qilindi!
-💎 Qoldiq: "+balanceText(w.diamonds));
- try{await bot.api.sendMessage(to.id,"🎁 Sizga "+safe(from.first_name)+" 1-darajali 🥷 Geroy sovg‘a qildi!
-/geroy buyrug‘i orqali ko‘ring.");}catch{}
+ await c.reply("🎁 "+safe(to.first_name)+" ga 1-darajali Geroy sovg‘a qilindi!\n💎 Qoldiq: "+balanceText(w.diamonds));
+ try{await bot.api.sendMessage(to.id,"🎁 Sizga "+safe(from.first_name)+" 1-darajali 🥷 Geroy sovg‘a qildi!\n/geroy buyrug‘i orqali ko‘ring.");}catch{}
 });
 bot.command("dokon",async c=>{
  const w=wallet(c.from!.id),kb=new InlineKeyboard();
  for(const item of shopItems)kb.text(item.name+" — "+(item.currency==="dollars"?"$":"💎")+item.price,"shop:"+item.id).row();
- await c.reply("🛍 LORDS CLUB DO‘KONI
-💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+"
-
-Buyumni tanlang:",{reply_markup:kb});
+ await c.reply("🛍 LORDS CLUB DO‘KONI\n💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+"\n\nBuyumni tanlang:",{reply_markup:kb});
 });
 bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
  const item=shopItems.find(x=>x.id===c.match[1]),w=wallet(c.from.id);
@@ -300,22 +242,14 @@ bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
   if(error)console.error("Purchase audit insert failed:",error.message);
  }
  await c.answerCallbackQuery({text:"Xarid qilindi!"});
- await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi.
-💰 $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds));
+ await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi.\n💰 $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds));
 });
 bot.command("sandiq",async c=>{
  const id=c.from!.id,now=Date.now(),vip=(vipUntil.get(id)||0)>now,last=chestLastOpened.get(id)||0;
  const kb=new InlineKeyboard().text("🎁 Super sandiq — 10 💎","chest:open").row().text("⭐️ VIP User — 45 💎","chest:vip");
  const vipText=vip?"Faol, "+Math.ceil(((vipUntil.get(id)||now)-now)/86400000)+" kun qoldi.":"Faol emas.";
  const cooldown=last+MONTH_MS-now;
- await c.reply("🎁 SANDIQLAR
-
-💰 Super sandiq — 10 💎. Ichida 10 ta raqam bor. Tanlangan raqam orqali 5 000 💵 dan 15 000 💵 gacha yutishingiz mumkin. Oddiy foydalanuvchi 30 kunda 1 marta ochadi.
-
-⭐️ VIP User — 45 💎. 30 kun davomida sandiqni cheksiz ochish imkoniyati. VIP davrida pullik xabarlar uchun pul yechilmaydi.
-
-⭐️ VIP holati: "+vipText+(vip?"":"
-"+(cooldown>0?"Keyingi ochish: "+Math.ceil(cooldown/86400000)+" kundan keyin.":"Sandiq ochishga tayyorsiz.")),{reply_markup:kb});
+ await c.reply("🎁 SANDIQLAR\n\n💰 Super sandiq — 10 💎. Ichida 10 ta raqam bor. Tanlangan raqam orqali 5 000 💵 dan 15 000 💵 gacha yutishingiz mumkin. Oddiy foydalanuvchi 30 kunda 1 marta ochadi.\n\n⭐️ VIP User — 45 💎. 30 kun davomida sandiqni cheksiz ochish imkoniyati. VIP davrida pullik xabarlar uchun pul yechilmaydi.\n\n⭐️ VIP holati: "+vipText+(vip?"":"\n"+(cooldown>0?"Keyingi ochish: "+Math.ceil(cooldown/86400000)+" kundan keyin.":"Sandiq ochishga tayyorsiz.")),{reply_markup:kb});
 });
 bot.callbackQuery("chest:vip",async c=>{
  const id=c.from.id,w=wallet(id),now=Date.now();
@@ -323,9 +257,7 @@ bot.callbackQuery("chest:vip",async c=>{
  if(w.diamonds<45){await c.answerCallbackQuery({text:"VIP uchun 45 💎 kerak.",show_alert:true});return;}
  w.diamonds-=45;vipUntil.set(id,now+MONTH_MS);
  await c.answerCallbackQuery({text:"VIP 30 kunga faollashtirildi!"});
- await c.editMessageText("⭐️ VIP USER FAOL!
-30 kun davomida sandiqni cheksiz ochishingiz mumkin.
-💎 Qoldiq: "+balanceText(w.diamonds));
+ await c.editMessageText("⭐️ VIP USER FAOL!\n30 kun davomida sandiqni cheksiz ochishingiz mumkin.\n💎 Qoldiq: "+balanceText(w.diamonds));
 });
 bot.callbackQuery("chest:open",async c=>{
  const id=c.from.id,now=Date.now(),vip=(vipUntil.get(id)||0)>now,last=chestLastOpened.get(id)||0,w=wallet(id);
@@ -335,22 +267,17 @@ bot.callbackQuery("chest:open",async c=>{
  w.diamonds-=10;if(!vip)chestLastOpened.set(id,now);chestPending.add(id);
  const kb=new InlineKeyboard();for(let n=1;n<=10;n++){kb.text(String(n),"chest:pick:"+n);if(n%5===0)kb.row();}
  await c.answerCallbackQuery({text:"Sandiq ochildi! Raqam tanlang."});
- await c.editMessageText("🎁 SUPER SANDIQ
-Ichidagi 10 raqamdan bittasini tanlang:",{reply_markup:kb});
+ await c.editMessageText("🎁 SUPER SANDIQ\nIchidagi 10 raqamdan bittasini tanlang:",{reply_markup:kb});
 });
 bot.callbackQuery(/^chest:pick:([1-9]|10)$/,async c=>{
  const id=c.from.id;if(!chestPending.has(id)){await c.answerCallbackQuery({text:"Bu sandiq allaqachon ochilgan."});return;}
  chestPending.delete(id);const number=Number(c.match[1]),prize=5000+Math.floor(Math.random()*10001);wallet(id).dollars+=prize;
  await c.answerCallbackQuery({text:"🎉 "+prize+" 💵 yutdingiz!"});
- await c.editMessageText("🎉 TABRIKLAYMIZ!
-🔢 Tanlangan raqam: "+number+"
-💰 Yutuq: "+prize+" 💵
-Balans: $"+balanceText(wallet(id).dollars));
+ await c.editMessageText("🎉 TABRIKLAYMIZ!\n🔢 Tanlangan raqam: "+number+"\n💰 Yutuq: "+prize+" 💵\nBalans: $"+balanceText(wallet(id).dollars));
 });
 bot.command("sozlamalar",async c=>{
  if(!await canAdmin(c.from!.id,c.chat.id)){await c.reply("⛔ Admin panel faqat guruh adminlari uchun.");return;}
- await c.reply("♛ LORDS CLUB — ADMIN PANEL
-Bo‘limni tanlang:",{reply_markup:new InlineKeyboard().text("🛍 Xaridlar tarixi","admin:purchases:0").row().text("📊 Xaridlar statistikasi","admin:purchases:stats")});
+ await c.reply("♛ LORDS CLUB — ADMIN PANEL\nBo‘limni tanlang:",{reply_markup:new InlineKeyboard().text("🛍 Xaridlar tarixi","admin:purchases:0").row().text("📊 Xaridlar statistikasi","admin:purchases:stats")});
 });
 bot.callbackQuery(/^admin:purchases:(\d+|stats)$/,async c=>{
  const chatId=c.callbackQuery.message!.chat.id;
@@ -364,25 +291,14 @@ bot.callbackQuery(/^admin:purchases:(\d+|stats)$/,async c=>{
  if(c.match[1]==="stats"){
   const total=all.length,amount=all.reduce((sum,x)=>sum+x.price,0),unique=new Set(all.map(x=>x.buyerId)).size;
   await c.answerCallbackQuery();
-  await c.editMessageText("📊 XARIDLAR STATISTIKASI
-🧾 Jami xarid: "+total+"
-💰 Jami tushum: $"+amount+"
-👥 Xarid qilganlar: "+unique);
+  await c.editMessageText("📊 XARIDLAR STATISTIKASI\n🧾 Jami xarid: "+total+"\n💰 Jami tushum: $"+amount+"\n👥 Xarid qilganlar: "+unique);
   return;
  }
  const page=Number(c.match[1]),size=10,rows=all.slice(page*size,(page+1)*size),pages=Math.max(1,Math.ceil(all.length/size));
- const body=rows.length?rows.map((x,i)=>(page*size+i+1)+". "+safe(x.buyerName)+(x.username?" (@"+safe(x.username)+")":"")+"
-🆔 "+x.buyerId+"
-🛒 "+safe(x.itemName)+" — $"+x.price+"
-🕒 "+new Date(x.purchasedAt).toLocaleString("uz-UZ",{timeZone:"Asia/Tashkent"})+" (Toshkent)").join("
-
-"):"Hozircha xaridlar yo‘q.";
+ const body=rows.length?rows.map((x,i)=>(page*size+i+1)+". "+safe(x.buyerName)+(x.username?" (@"+safe(x.username)+")":"")+"\n🆔 "+x.buyerId+"\n🛒 "+safe(x.itemName)+" — $"+x.price+"\n🕒 "+new Date(x.purchasedAt).toLocaleString("uz-UZ",{timeZone:"Asia/Tashkent"})+" (Toshkent)").join("\n\n"):"Hozircha xaridlar yo‘q.";
  const kb=new InlineKeyboard();if(page>0)kb.text("⬅️ Oldingi","admin:purchases:"+(page-1));if((page+1)*size<all.length)kb.text("Keyingi ➡️","admin:purchases:"+(page+1));kb.row().text("📊 Statistika","admin:purchases:stats");
  await c.answerCallbackQuery();
- await c.editMessageText("🛍 XARIDLAR TARIXI
-Sahifa "+(page+1)+"/"+pages+"
-
-"+body,{reply_markup:kb});
+ await c.editMessageText("🛍 XARIDLAR TARIXI\nSahifa "+(page+1)+"/"+pages+"\n\n"+body,{reply_markup:kb});
 });
 bot.command("givawey",async c=>{
  if(c.chat.type==="private"){await c.reply("Giveaway guruhda ochiladi.");return;}
@@ -390,18 +306,14 @@ bot.command("givawey",async c=>{
  if(!prize){await c.reply("Foydalanish: /givawey <sovrin>");return;}
  const id=String(Date.now())+"_"+c.from!.id,g:Giveaway={id,chat:c.chat.id,creator:c.from!.id,prize,participants:new Set(),active:true};
  giveaways.set(id,g);
- const sent=await c.reply("🎁 LORDS CLUB GIVEAWAY
-🏆 Sovrin: "+safe(prize)+"
-👥 Qatnashchilar: 0",{reply_markup:new InlineKeyboard().text("🎉 Qatnashish","gw_join:"+id)});
+ const sent=await c.reply("🎁 LORDS CLUB GIVEAWAY\n🏆 Sovrin: "+safe(prize)+"\n👥 Qatnashchilar: 0",{reply_markup:new InlineKeyboard().text("🎉 Qatnashish","gw_join:"+id)});
  g.messageId=sent.message_id;
 });
 bot.callbackQuery(/^gw_join:(.+)$/,async c=>{
  const g=giveaways.get(c.match[1]!);
  if(!g||!g.active){await c.answerCallbackQuery({text:"Giveaway yakunlangan."});return;}
  g.participants.add(c.from.id);await c.answerCallbackQuery({text:"Qatnashdingiz!"});
- try{await c.editMessageText("🎁 LORDS CLUB GIVEAWAY
-🏆 "+safe(g.prize)+"
-👥 Qatnashchilar: "+g.participants.size,{reply_markup:new InlineKeyboard().text("🎉 Qatnashish","gw_join:"+g.id)});}catch{}
+ try{await c.editMessageText("🎁 LORDS CLUB GIVEAWAY\n🏆 "+safe(g.prize)+"\n👥 Qatnashchilar: "+g.participants.size,{reply_markup:new InlineKeyboard().text("🎉 Qatnashish","gw_join:"+g.id)});}catch{}
 });
 bot.command("endgivawey",async c=>{
  const g=[...giveaways.values()].filter(x=>x.chat===c.chat.id&&x.active&&x.creator===c.from!.id).at(-1);
@@ -410,9 +322,7 @@ bot.command("endgivawey",async c=>{
  if(!ids.length){await c.reply("🎁 Giveaway yakunlandi, qatnashchilar bo‘lmadi.");return;}
  const winner=ids[Math.floor(Math.random()*ids.length)]!,user=await bot.api.getChat(winner).catch(()=>null);
  const name=user&&"first_name" in user?(user.first_name||String(winner)):String(winner);
- await c.reply("🏆 GIVEAWAY YAKUNLANDI
-🎁 "+safe(g.prize)+"
-🥇 G‘olib: "+safe(name));
+ await c.reply("🏆 GIVEAWAY YAKUNLANDI\n🎁 "+safe(g.prize)+"\n🥇 G‘olib: "+safe(name));
 });
 const adminSessions=new Map<string,number>();
 const ADMIN_SESSION_MS=8*60*60*1000;
@@ -437,7 +347,7 @@ const server=createServer(async(req,res)=>{
   const {data:settings,error:se}=supabase?await supabase.from("mafia_app_settings").select("key,value"):({data:[],error:null} as any);
   const {data:items,error:ie}=supabase?await supabase.from("mafia_shop_items").select("id,name,description,price,currency,enabled").order("sort_order"):({data:shopItems,error:null} as any);
   if(se||ie){res.writeHead(500,{"content-type":"application/json"});res.end(JSON.stringify({error:"Supabase ma’lumotlarini o‘qib bo‘lmadi."}));return;}
-  const out={game:mafiaSettings.game,economy:mafiaSettings.economy,roles:mafiaSettings.roles,items:items||shopItems};
+  const out={game:mafiaSettings.game,economy:mafiaSettings.economy,items:items||shopItems};
   res.writeHead(200,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(out));return;
  }
  if(pathname==="/admin/api/config"&&req.method==="POST"){
@@ -447,18 +357,16 @@ const server=createServer(async(req,res)=>{
   try{
    const body=JSON.parse(raw||"{}");
    const valid=(v:any,min:number,max:number)=>Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max;
-   if(!body.game||!valid(body.game.day_seconds,30,3600)||!valid(body.game.night_seconds,30,3600)||!valid(body.game.vote_seconds,10,600)||!valid(body.game.trial_seconds,5,300)||!valid(body.game.lobby_max_players,4,100)||!body.economy||!valid(body.economy.diamond_to_dollar,1,1000000)||!valid(body.economy.channel_reward_multiplier,1,5)||!Array.isArray(body.items)||!Array.isArray(body.roles))throw new Error("Sozlamalar qiymati noto‘g‘ri.");
-   const roles=body.roles.map((x:any)=>{if(!/^[a-z0-9_]{2,40}$/.test(String(x.key))||!String(x.name||"").trim()||!String(x.description||"").trim()||!["town","mafia","solo"].includes(x.team)||!valid(x.min_players,4,40))throw new Error("Rol ma’lumotlarini tekshiring.");return {key:String(x.key),name:String(x.name).slice(0,80),team:x.team,description:String(x.description).slice(0,500),action:String(x.action||"").slice(0,50),enabled:x.enabled!==false,random_enabled:x.random_enabled!==false,min_players:Number(x.min_players)};});
-   if(!roles.some((x:any)=>x.key==="don"&&x.enabled&&x.random_enabled&&x.team==="mafia"))throw new Error("Don roli tasodifiy tarkibda qolishi shart.");
+   if(!body.game||!valid(body.game.day_seconds,30,3600)||!valid(body.game.night_seconds,30,3600)||!valid(body.game.vote_seconds,10,600)||!valid(body.game.trial_seconds,5,300)||!valid(body.game.lobby_max_players,4,100)||!body.economy||!valid(body.economy.diamond_to_dollar,1,1000000)||!valid(body.economy.channel_reward_multiplier,1,5)||!Array.isArray(body.items))throw new Error("Sozlamalar qiymati noto‘g‘ri.");
    const items=body.items.map((x:any,i:number)=>{if(!/^[a-z0-9_]{2,40}$/.test(String(x.id))||!String(x.name||"").trim()||!valid(x.price,0,100000000)||!["dollars","diamonds"].includes(x.currency))throw new Error("Do‘kon mahsuloti ma’lumotlari noto‘g‘ri.");return {id:String(x.id),name:String(x.name).slice(0,80),description:String(x.description||"").slice(0,300),price:Number(x.price),currency:x.currency,enabled:x.enabled!==false,sort_order:i};});
-   const {error:e1}=await supabase.from("mafia_app_settings").upsert([{key:"game",value:body.game,updated_at:new Date().toISOString()},{key:"economy",value:body.economy,updated_at:new Date().toISOString()},{key:"roles",value:roles,updated_at:new Date().toISOString()}]);
+   const {error:e1}=await supabase.from("mafia_app_settings").upsert([{key:"game",value:body.game,updated_at:new Date().toISOString()},{key:"economy",value:body.economy,updated_at:new Date().toISOString()}]);
    if(e1)throw e1;
    const {error:e2}=await supabase.from("mafia_shop_items").upsert(items);
    if(e2)throw e2;
    const ids=items.map((x:any)=>x.id);
    if(ids.length){const {error:e3}=await supabase.from("mafia_shop_items").delete().not("id","in","("+ids.map((x:string)=>'"'+x+'"').join(",")+")");if(e3)throw e3;}
    else {const {error:e3}=await supabase.from("mafia_shop_items").delete().neq("id","");if(e3)throw e3;}
-   Object.assign(mafiaSettings.game,body.game);Object.assign(mafiaSettings.economy,body.economy);mafiaSettings.roles=roles;
+   Object.assign(mafiaSettings.game,body.game);Object.assign(mafiaSettings.economy,body.economy);
    shopItems=items.filter((x:any)=>x.enabled).map((x:any)=>({id:x.id,name:x.name,description:x.description,price:x.price,currency:x.currency}));
    res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true}));return;
   }catch(e){res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:(e as Error).message||"Saqlashda xatolik"}));return;}
