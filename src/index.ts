@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { Bot, InlineKeyboard, webhookCallback } from "grammy";
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, randomBytes } from "node:crypto";
 import { adminHtml } from "./admin.js";
 import { env } from "./lib/env.js";
 import { shuffledRoles } from "./game/roles.js";
@@ -304,23 +304,24 @@ bot.command("endgivawey",async c=>{
  const name=user&&"first_name" in user?(user.first_name||String(winner)):String(winner);
  await c.reply("🏆 GIVEAWAY YAKUNLANDI\n🎁 "+safe(g.prize)+"\n🥇 G‘olib: "+safe(name));
 });
-function adminAuthorized(req:any):boolean{
- const configured=env.ADMIN_PANEL_PASSWORD;if(!configured)return false;
- const header=String(req.headers.authorization||"");if(!header.startsWith("Basic "))return false;
- let decoded="";try{decoded=Buffer.from(header.slice(6),"base64").toString("utf8");}catch{return false;}
- const split=decoded.indexOf(":");if(split<0||decoded.slice(0,split)!=="admin")return false;
- const supplied=Buffer.from(decoded.slice(split+1)),expected=Buffer.from(configured);
- return supplied.length===expected.length&&timingSafeEqual(supplied,expected);
-}
-function requireAdmin(req:any,res:any):boolean{
- if(adminAuthorized(req))return true;
- res.writeHead(env.ADMIN_PANEL_PASSWORD?401:503,{"content-type":"text/plain; charset=utf-8","www-authenticate":'Basic realm="LORDS CLUB ADMIN", charset="UTF-8"',"cache-control":"no-store"});
- res.end(env.ADMIN_PANEL_PASSWORD?"Admin parolini kiriting.":"Admin panel paroli sozlanmagan.");return false;
-}
+const adminSessions=new Map<string,number>();
+const ADMIN_SESSION_MS=8*60*60*1000;
+const loginHtml="<!doctype html><html lang=\"uz\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>LORDS CLUB — Kirish</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#123323,#070b09 65%);color:#edf5ef;font:16px system-ui}.box{width:min(360px,calc(100% - 40px));padding:28px;border:1px solid #294333;border-radius:20px;background:#101814}h2{margin:0 0 8px}p{color:#91a49a;font-size:13px}input,button{width:100%;box-sizing:border-box;padding:13px;border-radius:10px;margin-top:12px}input{background:#080e0b;color:white;border:1px solid #35513f}button{background:#123b2a;color:#eafff4;border:1px solid #246746;font-weight:800}#err{color:#ff9b8e}</style><div class=\"box\"><h2>♛ LORDS CLUB</h2><p>Super Admin paneliga kirish</p><form method=\"post\" action=\"/admin/login\"><input name=\"password\" type=\"password\" placeholder=\"Admin paroli\" required autofocus><button>Kirish</button></form><p id=\"err\"></p></div></html>";
+function sessionToken(req:any):string{const raw=String(req.headers.cookie||"");const m=raw.match(/(?:^|;\\s*)lords_admin=([a-f0-9]{64})(?:;|$)/);return m?.[1]||"";}
+function adminAuthorized(req:any):boolean{const token=sessionToken(req),expires=adminSessions.get(token);if(!token||!expires)return false;if(expires<Date.now()){adminSessions.delete(token);return false;}return true;}
+function requireAdmin(req:any,res:any):boolean{if(adminAuthorized(req))return true;res.writeHead(302,{location:"/admin/login","cache-control":"no-store"});res.end();return false;}
 const server=createServer(async(req,res)=>{
- if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}
- if(req.url==="/admin"||req.url==="/admin/"){if(!requireAdmin(req,res))return;res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(adminHtml);return;}
- if(req.url==="/admin/api"){
+ const pathname=String(req.url||"").split("?")[0];
+ if(pathname==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}
+ if(pathname==="/admin/login"&&req.method==="GET"){res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(loginHtml);return;}
+ if(pathname==="/admin/login"&&req.method==="POST"){
+  let body="";for await(const chunk of req)body+=chunk.toString();const params=new URLSearchParams(body);const supplied=Buffer.from(params.get("password")||""),expected=Buffer.from(env.ADMIN_PANEL_PASSWORD||"");
+  if(!expected.length||supplied.length!==expected.length||!timingSafeEqual(supplied,expected)){res.writeHead(401,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(loginHtml.replace("</div></html>","<p>Parol noto‘g‘ri. Qayta urinib ko‘ring.</p></div></html>"));return;}
+  const token=randomBytes(32).toString("hex");adminSessions.set(token,Date.now()+ADMIN_SESSION_MS);res.writeHead(303,{location:"/admin", "set-cookie":"lords_admin="+token+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800","cache-control":"no-store"});res.end();return;
+ }
+ if(pathname==="/admin/logout"){const token=sessionToken(req);adminSessions.delete(token);res.writeHead(303,{location:"/admin/login","set-cookie":"lords_admin=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"});res.end();return;}
+ if(pathname==="/admin"||pathname==="/admin/"){if(!requireAdmin(req,res))return;res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(adminHtml);return;}
+ if(pathname==="/admin/api"){
   if(!requireAdmin(req,res))return;
   let purchases:PurchaseRecord[]=[...purchaseHistory];
   if(supabase){const {data,error}=await supabase.from("shop_purchases").select("telegram_id,display_name,username,item_name,price_dollars,purchased_at").order("purchased_at",{ascending:false}).limit(100);if(error)console.error("Admin panel purchase load failed:",error.message);else if(data)purchases=data.map((x:any)=>({buyerId:Number(x.telegram_id),buyerName:String(x.display_name),username:x.username??undefined,itemId:"",itemName:String(x.item_name),price:Number(x.price_dollars),chatId:0,purchasedAt:String(x.purchased_at)}));}
