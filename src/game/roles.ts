@@ -59,7 +59,9 @@ function shuffle<T>(items: T[], random: () => number): T[] {
   return result;
 }
 
-export type RolePoolConfig = { key:string; enabled:boolean; random_enabled:boolean; min_players:number; team:Team; name:string; description:string; action?:string };\n\nexport function shuffledRoles(playerCount: number, random = Math.random, configured?: RolePoolConfig[]): RoleDefinition[] {
+export type RolePoolConfig = { key:string; enabled:boolean; random_enabled:boolean; min_players:number; team:Team; name:string; description:string; action?:string };
+
+export function shuffledRoles(playerCount: number, random = Math.random, configured?: RolePoolConfig[]): RoleDefinition[] {
   if (!Number.isInteger(playerCount) || playerCount < 4 || playerCount > 40) {
     throw new RangeError("O‘yinchilar soni 4 dan 40 gacha bo‘lishi kerak.");
   }
