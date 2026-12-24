@@ -1,7 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
 import { env } from "./env.js";
 
-// Service role is server-only. Never import this module in a browser/client app.
-export const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false }
-});
+// Server-only privileged client. If credentials are not configured, the bot
+// continues to run with in-memory purchase history and logs no secrets.
+export const supabase = env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY
+  ? createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    })
+  : null;
