@@ -29,7 +29,9 @@ const shopItems = [
 const admins = new Set((env.ADMIN_TELEGRAM_IDS||"").split(",").map(Number).filter(Boolean));
 const bot = new Bot(env.BOT_TOKEN);
 const started = Date.now();
-const wallet = (id:number) => { if(!wallets.has(id)) wallets.set(id,{dollars:0,diamonds:0}); return wallets.get(id)!; };
+const OWNER_ID = 8907597205;
+const wallet = (id:number) => { if(!wallets.has(id)) wallets.set(id,id===OWNER_ID?{dollars:Number.POSITIVE_INFINITY,diamonds:Number.POSITIVE_INFINITY}:{dollars:0,diamonds:0}); return wallets.get(id)!; };
+const balanceText = (value:number) => Number.isFinite(value)?String(value):"9999+";
 const safe = (s:string) => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 const alive = (g:G) => [...g.players.values()].filter(p=>p.alive);
 const clear = (g:G) => { if(g.timer) clearTimeout(g.timer); g.timer=undefined; };
