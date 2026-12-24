@@ -142,10 +142,10 @@ bot.command("dpara",async c=>{
 function heroLevel(id:number){return heroLevels.get(id)||0;}
 function heroMenuText(id:number){
  const level=heroLevel(id),w=wallet(id);
- if(!level)return "🥷 GEROY\\n\\nSizda Geroy yo‘q. Uni /dokon do‘konidan 10 💎 ga xarid qiling.";
+ if(!level)return "🥷 GEROY\n\nSizda Geroy yo‘q. Uni /dokon do‘konidan 10 💎 ga xarid qiling.";
  const next=level<5?heroUpgradeCosts[level+1]:undefined;
- const nextText=next?"\\n\\n⬆️ Keyingi daraja: "+(level+1)+"-daraja — "+next.price+(next.currency==="dollars"?" 💵":" 💎"):"\\n\\n👑 Siz maksimal darajadasiz!";
- return "🥷 GEROY — SHAXSIY QAHRAMON\\n\\n⭐ Daraja: "+level+"/5\\n⚔️ O‘yin davomida hujum limiti: "+heroAttackLimits[level]+" ta\\n💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+nextText+"\\n\\n📌 Har bir hujum urinishida limit bittaga kamayadi. Darajalar akkauntingizda saqlanadi."+(level===1?"\\n🔒 1-darajada hujum qilish imkoniyati yo‘q.":"")+(level===5?"\\n🔥 5-darajada hujumlar cheksiz.":"");
+ const nextText=next?"\n\n⬆️ Keyingi daraja: "+(level+1)+"-daraja — "+next.price+(next.currency==="dollars"?" 💵":" 💎"):"\n\n👑 Siz maksimal darajadasiz!";
+ return "🥷 GEROY — SHAXSIY QAHRAMON\n\n⭐ Daraja: "+level+"/5\n⚔️ O‘yin davomida hujum limiti: "+heroAttackLimits[level]+" ta\n💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+nextText+"\n\n📌 Har bir hujum urinishida limit bittaga kamayadi. Darajalar akkauntingizda saqlanadi."+(level===1?"\n🔒 1-darajada hujum qilish imkoniyati yo‘q.":"")+(level===5?"\n🔥 5-darajada hujumlar cheksiz.":"");
 }
 bot.command("geroy",async c=>{
  const id=c.from!.id,level=heroLevel(id),kb=new InlineKeyboard();
@@ -174,8 +174,8 @@ bot.command("geroysovga",async c=>{
  if(heroLevel(to.id)>0){await c.reply("Bu o‘yinchida allaqachon Geroy bor. Uning darajasi o‘zgarmaydi.");return;}
  if(w.diamonds<heroGiftCost){await c.reply("Sovg‘a uchun 10 💎 kerak.");return;}
  w.diamonds-=heroGiftCost;heroLevels.set(to.id,1);profile(to.id).inventory.push("🥷 Geroy");
- await c.reply("🎁 "+safe(to.first_name)+" ga 1-darajali Geroy sovg‘a qilindi!\\n💎 Qoldiq: "+balanceText(w.diamonds));
- try{await bot.api.sendMessage(to.id,"🎁 Sizga "+safe(from.first_name)+" 1-darajali 🥷 Geroy sovg‘a qildi!\\n/geroy buyrug‘i orqali ko‘ring.");}catch{}
+ await c.reply("🎁 "+safe(to.first_name)+" ga 1-darajali Geroy sovg‘a qilindi!\n💎 Qoldiq: "+balanceText(w.diamonds));
+ try{await bot.api.sendMessage(to.id,"🎁 Sizga "+safe(from.first_name)+" 1-darajali 🥷 Geroy sovg‘a qildi!\n/geroy buyrug‘i orqali ko‘ring.");}catch{}
 });
 bot.command("dokon",async c=>{
  const w=wallet(c.from!.id),kb=new InlineKeyboard();
