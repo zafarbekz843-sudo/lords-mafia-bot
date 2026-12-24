@@ -45,17 +45,9 @@ bot.command("startgame",async c=>{const g=games.get(c.chat.id);if(!g||g.phase!==
 bot.command("money",async c=>{const id=c.from!.id,w=wallet(id),n=Number(c.match?.trim());if(c.message?.reply_to_message&&Number.isSafeInteger(n)&&n>0){const to=c.message.reply_to_message.from?.id;if(!to||to===id||w.dollars<n){await c.reply("Qabul qiluvchi yoki balans noto‘g‘ri.");return;}w.dollars-=n;wallet(to).dollars+=n;await c.reply("$"+n+" yuborildi.");return;}await c.reply("💰 Balans: $"+w.dollars+" | 💎 "+w.diamonds+"\n1💎 = $1000");});
 bot.command("give",async c=>{const n=Number(c.match?.trim()),to=c.message?.reply_to_message?.from?.id,w=wallet(c.from!.id);if(!to||!Number.isSafeInteger(n)||n<=0||w.diamonds<n){await c.reply("Reply qilib /give <olmos> yozing. Balansni tekshiring.");return;}w.diamonds-=n;wallet(to).diamonds+=n;await c.reply(n+" 💎 yuborildi.");});
 
-bot.callbackQuery(/^vote:(\d+)$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id),id=c.from.id,t=Number(c.match[1]);if(!g||g.phase!=="vote"||!g.players.get(id)?.alive||!g.players.get(t)?.alive||g.votes.has(id)){await c.answerCallbackQuery({text:"Ovoz qabul qilinmadi."});return;}g.votes.set(id,t);await c.answerCallbackQuery({text:"Ovozingiz qabul qilindi."});});
+bot.callbackQuery(/^vote:(\d+)$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id),id=c.from.id,t=Number(c.match[1]!);if(!g||g.phase!=="vote"||!g.players.get(id)?.alive||!g.players.get(t)?.alive||g.votes.has(id)){await c.answerCallbackQuery({text:"Ovoz qabul qilinmadi."});return;}g.votes.set(id,t);await c.answerCallbackQuery({text:"Ovozingiz qabul qilindi."});});
 bot.callbackQuery(/^trial:([yn])$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id);if(!g||g.phase!=="trial"||!g.players.get(c.from.id)?.alive||g.trial.has(c.from.id)){await c.answerCallbackQuery({text:"Ovoz yopiq yoki takroriy."});return;}g.trial.set(c.from.id,c.match[1]==="y");await c.answerCallbackQuery({text:"Qabul qilindi."});const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;try{await c.editMessageText("⚖️ Sud ovozi\n👍 "+yes+" | 👎 "+no);}catch{}});
 bot.callbackQuery(/^act:(\d+)$/,async c=>{const g=[...games.values()].find(x=>x.phase==="night"&&x.players.has(c.from.id)),t=Number(c.match[1]);if(!g||!g.players.get(c.from.id)?.alive||!g.players.get(t)?.alive||g.actions.has(c.from.id)){await c.answerCallbackQuery({text:"Harakat qabul qilinmadi."});return;}g.actions.set(c.from.id,t);await c.answerCallbackQuery({text:"Nishon belgilandi."});try{await c.editMessageText("✅ Tanlov saqlandi.");}catch{}});
-
-function profile(id:number){
-  if(!profiles.has(id)) profiles.set(id,{games:0,wins:0,losses:0,inventory:[]});
-  return profiles.get(id)!;
-}
-function paraPairText(pair:ParaPair){
-  return "❤️ PARA\\n"+safe(pair.aName)+" 🤝 "+safe(pair.bName);
-}
 
 function profile(id:number){if(!profiles.has(id))profiles.set(id,{games:0,wins:0,losses:0,inventory:[]});return profiles.get(id)!;}
 function paraPairText(pair:ParaPair){return "❤️ PARA\\n"+safe(pair.aName)+" 🤝 "+safe(pair.bName);}
@@ -141,7 +133,7 @@ bot.command("endgivawey",async c=>{
  g.active=false;const ids=[...g.participants];
  if(!ids.length){await c.reply("🎁 Giveaway yakunlandi, qatnashchilar bo‘lmadi.");return;}
  const winner=ids[Math.floor(Math.random()*ids.length)],user=await bot.api.getChat(winner).catch(()=>null);
- const name=user&&"first_name" in user?user.first_name:String(winner);
+ const name=user&&"first_name" in user?(user.first_name||String(winner)):String(winner);
  await c.reply("🏆 GIVEAWAY YAKUNLANDI\\n🎁 "+safe(g.prize)+"\\n🥇 G‘olib: "+safe(name));
 });
 const server=createServer(async(req,res)=>{if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}res.writeHead(404);res.end("not found");});
