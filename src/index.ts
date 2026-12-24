@@ -2,70 +2,40 @@ import "dotenv/config";
 import { Bot, InlineKeyboard, webhookCallback } from "grammy";
 import { createServer } from "node:http";
 import { env } from "./lib/env.js";
+import { shuffledRoles } from "./game/roles.js";
+import { tallyVotes } from "./game/voting.js";
+import { rewardForResult } from "./game/economy.js";
 
+type P = { id:number; name:string; alive:boolean; role?:any };
+type G = { chat:number; owner:number; phase:string; day:number; players:Map<number,P>; votes:Map<number,number>; trial:Map<number,boolean>; actions:Map<number,number>; timer?:ReturnType<typeof setTimeout>; target?:number };
+const games = new Map<number,G>();
+const wallets = new Map<number,{dollars:number;diamonds:number}>();
+const admins = new Set((env.ADMIN_TELEGRAM_IDS||"").split(",").map(Number).filter(Boolean));
 const bot = new Bot(env.BOT_TOKEN);
-const startedAt = Date.now();
-
-bot.command("start", async (ctx) => {
-  await ctx.reply(
-    "♛ LORDS CLUB MAFIA\n\nO‘yinga qo‘shilish uchun guruhdagi /game buyrug‘idan foydalaning. Bot bilan shaxsiy chatni ochib qo‘ying.",
-    { reply_markup: new InlineKeyboard().url("🎮 Qo‘llanma", "https://github.com/zafarbekz843-sudo/lords-mafia-bot") }
-  );
-});
-
-bot.command("help", async (ctx) => {
-  await ctx.reply("Buyruqlar:\n/game — guruhda yangi lobby\n/money — balans\n/sozlamalar — admin sozlamalari (faqat admin)");
-});
-
-bot.command("game", async (ctx) => {
-  if (ctx.chat.type === "private") {
-    await ctx.reply("Bu buyruqni o‘yin guruhida ishlating.");
-    return;
-  }
-  await ctx.reply(
-    "♛ LORDS CLUB MAFIA — RO‘YXATGA OLISH\n\nO‘yin mexanikasi tayyorlanmoqda. Botni shaxsiy chatda /start qiling, keyin qo‘shilish tugmasidan foydalaning.",
-    { reply_markup: new InlineKeyboard().url("🤖 Botni ochish", `https://t.me/${env.BOT_USERNAME}?start=join`) }
-  );
-});
-
-bot.command("money", async (ctx) => {
-  await ctx.reply("💰 Iqtisod tizimi keyingi bosqichda ulanadi.");
-});
-
-const server = createServer(async (req, res) => {
-  if (req.url === "/health" && req.method === "GET") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, service: "lords-mafia-bot", uptime: Math.floor((Date.now() - startedAt) / 1000) }));
-    return;
-  }
-
-  if (req.url === `/telegram/${env.WEBHOOK_SECRET}` && req.method === "POST") {
-    try {
-      await webhookCallback(bot, "http", { secretToken: env.WEBHOOK_SECRET })(req, res);
-    } catch (error) {
-      console.error("Telegram webhook error", error);
-      if (!res.headersSent) {
-        res.writeHead(500);
-        res.end("webhook error");
-      }
-    }
-    return;
-  }
-
-  res.writeHead(404);
-  res.end("not found");
-});
-
-server.listen(env.PORT, "0.0.0.0", async () => {
-  console.log(`LORDS CLUB Mafia bot listening on :${env.PORT}`);
-  if (env.PUBLIC_URL) {
-    const url = new URL(`/telegram/${env.WEBHOOK_SECRET}`, env.PUBLIC_URL).toString();
-    await bot.api.setWebhook(url, { secret_token: env.WEBHOOK_SECRET, allowed_updates: ["message", "callback_query", "chat_member"] });
-    console.log("Telegram webhook configured");
-  } else {
-    console.log("PUBLIC_URL not set; webhook registration skipped");
-  }
-});
-
-process.once("SIGINT", () => { server.close(); bot.stop(); });
-process.once("SIGTERM", () => { server.close(); bot.stop(); });
+const started = Date.now();
+const wallet = (id:number) => { if(!wallets.has(id)) wallets.set(id,{dollars:0,diamonds:0}); return wallets.get(id)!; };
+const safe = (s:string) => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const alive = (g:G) => [...g.players.values()].filter(p=>p.alive);
+const clear = (g:G) => { if(g.timer) clearTimeout(g.timer); g.timer=undefined; };
+const admin = (id:number,g:G) => admins.has(id)||g.owner===id;
+const targets = (g:G,tag:string,exclude?:number) => { const kb=new InlineKeyboard(); let i=0; for(const p of alive(g)){if(p.id===exclude)continue;kb.text(p.name.slice(0,22),tag+":"+p.id);if(++i%2===0)kb.row();}return kb; };
+async function end(g:G,team:string){clear(g);g.phase="finished";const win=alive(g).filter(p=>team==="draw"||p.role?.team===team);for(const p of g.players.values())wallet(p.id).dollars+=rewardForResult(win.some(x=>x.id===p.id),false);await bot.api.sendMessage(g.chat,"🏁 O‘YIN TUGADI\nG‘olib tomon: "+team+"\nG‘oliblar $10, qolganlar $5 oldi.");games.delete(g.chat);}
+async function check(g:G){const ps=alive(g),m=ps.filter(p=>p.role?.team==="mafia").length,t=ps.filter(p=>p.role?.team==="town").length;if(m===0&&t){await end(g,"town");return true;}if(m>=t&&m){await end(g,"mafia");return true;}if(ps.length<=1){await end(g,"solo");return true;}return false;}
+function later(g:G,ms:number,fn:()=>Promise<void>){clear(g);g.timer=setTimeout(()=>{void fn().catch(console.error);},ms);}
+async function night(g:G){g.phase="night";g.actions.clear();await bot.api.sendMessage(g.chat,"🌙 KECHA. Faol rollar shaxsiy xabardagi nishonni tanlaydi. 2 daqiqa.");for(const p of alive(g)){if(p.role?.action){try{const kb=targets(g,"act",p.id);await bot.api.sendMessage(p.id,"🌙 "+p.role.name+" — nishonni tanlang:",{reply_markup:kb});}catch{}}}later(g,120000,async()=>{const dead:number[]=[];for(const [actor,target] of g.actions){const a=g.players.get(actor);if(a?.role?.team==="mafia"||["kill","shoot","mafia_kill"].includes(a?.role?.action||""))dead.push(target);}for(const id of new Set(dead)){const p=g.players.get(id);if(p?.alive){p.alive=false;await bot.api.sendMessage(g.chat,"☠️ Tongda "+safe(p.name)+" halok bo‘ldi. Roli: "+p.role?.name);}}if(!(await check(g))){g.day++;await day(g);}});}
+async function day(g:G){g.phase="day";await bot.api.sendMessage(g.chat,"☀️ "+g.day+"-KUN. Muhokama uchun 2 daqiqa 30 soniya.");later(g,150000,async()=>{g.phase="vote";g.votes.clear();await bot.api.sendMessage(g.chat,"🗳 Kimni chiqaramiz? 30 soniya.",{reply_markup:targets(g,"vote")});later(g,30000,async()=>{const r=tallyVotes([...g.votes].map(([voterId,targetId])=>({voterId,targetId})));if(!r.winnerId||r.tied){await bot.api.sendMessage(g.chat,"⚖️ Ovoz teng. Hech kim chiqarilmadi.");await night(g);return;}g.target=r.winnerId;g.phase="trial";g.trial.clear();await bot.api.sendMessage(g.chat,"⚖️ "+safe(g.players.get(g.target)!.name)+" osilsinmi? 15 soniya.",{reply_markup:new InlineKeyboard().text("👍 Ha","trial:y").text("👎 Yo‘q","trial:n")});later(g,15000,async()=>{const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;const p=g.players.get(g.target!);if(yes>no&&p){p.alive=false;await bot.api.sendMessage(g.chat,"☠️ "+safe(p.name)+" osildi. Roli: "+p.role?.name);}else await bot.api.sendMessage(g.chat,"🕊 Hech kim osilmadi.");if(!(await check(g)))await night(g);});});});}
+async function begin(g:G){const ps=alive(g);if(ps.length<4)throw Error("Kamida 4 o‘yinchi kerak.");const rs=shuffledRoles(ps.length);ps.forEach((p,i)=>p.role=rs[i]);g.day=1;for(const p of ps){try{const mafia=p.role.team==="mafia"?ps.filter(x=>x.role?.team==="mafia"&&x.id!==p.id).map(x=>x.name).join(", "):"";await bot.api.sendMessage(p.id,"♛ LORDS CLUB MAFIA\nRolingiz: "+p.role.name+"\n"+p.role.description+(mafia?"\nMafia sheriklari: "+mafia:""));}catch{}}await day(g);}
+bot.command("start",async c=>{const arg=c.match?.trim()||"";if(c.chat.type==="private"&&arg.startsWith("join_")){const id=Number(arg.slice(5)),g=games.get(id);if(!g||g.phase!=="lobby"){await c.reply("Lobby faol emas.");return;}const u=c.from!;if(!g.players.has(u.id)){g.players.set(u.id,{id:u.id,name:u.first_name,alive:true});}await c.reply("✅ O‘yinga qo‘shildingiz. Guruhga qaytib turing.");await bot.api.sendMessage(id,"➕ "+safe(u.first_name)+" qo‘shildi. "+g.players.size+"/40");return;}await c.reply("♛ LORDS CLUB MAFIA\nGuruhda /game yozib lobby oching. Avval botga /start yuboring.");});
+bot.command("help",c=>c.reply("/game — lobby\n/startgame — boshlash\n/money — balans\n/money <summa> — reply orqali dollar\n/give <summa> — reply orqali olmos\n/sozlamalar — admin"));
+bot.command("game",async c=>{if(c.chat.type==="private"){await c.reply("Guruhda ishlating.");return;}const old=games.get(c.chat.id);if(old){clear(old);games.delete(c.chat.id);}const g:G={chat:c.chat.id,owner:c.from!.id,phase:"lobby",day:0,players:new Map(),votes:new Map(),trial:new Map(),actions:new Map()};games.set(g.chat,g);const me=await bot.api.getMe();await c.reply("♛ LORDS CLUB MAFIA\n🚪 RO‘YXATGA OLISH OCHILDI\n4–40 o‘yinchi. Tugmani bosing, botda /start qiling.\nAdmin /startgame bilan boshlaydi.",{reply_markup:new InlineKeyboard().url("🎮 O‘yinga qo‘shilish","https://t.me/"+me.username+"?start=join_"+g.chat)});});
+bot.command("startgame",async c=>{const g=games.get(c.chat.id);if(!g||g.phase!=="lobby"){await c.reply("Lobby yo‘q. /game yozing.");return;}if(!admin(c.from!.id,g)){await c.reply("Faqat admin boshlashi mumkin.");return;}try{await begin(g);}catch(e){await c.reply((e as Error).message);}});
+bot.command("money",async c=>{const id=c.from!.id,w=wallet(id),n=Number(c.match?.trim());if(c.message?.reply_to_message&&Number.isSafeInteger(n)&&n>0){const to=c.message.reply_to_message.from?.id;if(!to||to===id||w.dollars<n){await c.reply("Qabul qiluvchi yoki balans noto‘g‘ri.");return;}w.dollars-=n;wallet(to).dollars+=n;await c.reply("$"+n+" yuborildi.");return;}await c.reply("💰 Balans: $"+w.dollars+" | 💎 "+w.diamonds+"\n1💎 = $1000");});
+bot.command("give",async c=>{const n=Number(c.match?.trim()),to=c.message?.reply_to_message?.from?.id,w=wallet(c.from!.id);if(!to||!Number.isSafeInteger(n)||n<=0||w.diamonds<n){await c.reply("Reply qilib /give <olmos> yozing. Balansni tekshiring.");return;}w.diamonds-=n;wallet(to).diamonds+=n;await c.reply(n+" 💎 yuborildi.");});
+bot.command("sozlamalar",async c=>{const g=games.get(c.chat.id);if(!g||!admin(c.from!.id,g)){await c.reply("Faqat adminlar uchun.");return;}await c.reply("⚙️ /game — lobby, /startgame — boshlash. Kengaytirilgan panel keyingi versiyada.");});
+bot.callbackQuery(/^vote:(\d+)$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id),id=c.from.id,t=Number(c.match[1]);if(!g||g.phase!=="vote"||!g.players.get(id)?.alive||!g.players.get(t)?.alive||g.votes.has(id)){await c.answerCallbackQuery({text:"Ovoz qabul qilinmadi."});return;}g.votes.set(id,t);await c.answerCallbackQuery({text:"Ovozingiz qabul qilindi."});});
+bot.callbackQuery(/^trial:([yn])$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id);if(!g||g.phase!=="trial"||!g.players.get(c.from.id)?.alive||g.trial.has(c.from.id)){await c.answerCallbackQuery({text:"Ovoz yopiq yoki takroriy."});return;}g.trial.set(c.from.id,c.match[1]==="y");await c.answerCallbackQuery({text:"Qabul qilindi."});const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;try{await c.editMessageText("⚖️ Sud ovozi\n👍 "+yes+" | 👎 "+no);}catch{}});
+bot.callbackQuery(/^act:(\d+)$/,async c=>{const g=[...games.values()].find(x=>x.phase==="night"&&x.players.has(c.from.id)),t=Number(c.match[1]);if(!g||!g.players.get(c.from.id)?.alive||!g.players.get(t)?.alive||g.actions.has(c.from.id)){await c.answerCallbackQuery({text:"Harakat qabul qilinmadi."});return;}g.actions.set(c.from.id,t);await c.answerCallbackQuery({text:"Nishon belgilandi."});try{await c.editMessageText("✅ Tanlov saqlandi.");}catch{}});
+const server=createServer(async(req,res)=>{if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}res.writeHead(404);res.end("not found");});
+server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);if(env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
+process.once("SIGINT",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
+process.once("SIGTERM",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
