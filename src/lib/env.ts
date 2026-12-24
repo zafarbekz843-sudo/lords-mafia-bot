@@ -11,6 +11,7 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(10000),
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
+  ADMIN_PANEL_PASSWORD: z.string().default(""),
   NEWS_CHANNEL_USERNAME: z.string().default("")
 });
 
