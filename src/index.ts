@@ -33,6 +33,7 @@ const safe = (s:string) => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(
 const alive = (g:G) => [...g.players.values()].filter(p=>p.alive);
 const clear = (g:G) => { if(g.timer) clearTimeout(g.timer); g.timer=undefined; };
 const admin = (id:number,g:G) => admins.has(id)||g.owner===id;
+async function canAdmin(userId:number,chatId:number):Promise<boolean>{if(admins.has(userId))return true;if(chatId>=0)return false;try{const m=await bot.api.getChatMember(chatId,userId);return m.status==="creator"||m.status==="administrator";}catch{return false;}}
 const targets = (g:G,tag:string,exclude?:number) => { const kb=new InlineKeyboard(); let i=0; for(const p of alive(g)){if(p.id===exclude)continue;kb.text(p.name.slice(0,22),tag+":"+p.id);if(++i%2===0)kb.row();}return kb; };
 function lobbyText(g:G){const list=[...g.players.values()].map((p,i)=>"『 "+safe(p.name)+" 』").join("\n")||"Hali hech kim qo‘shilmadi.";return "♛ LORDS CLUB MAFIA\n🚪 RO‘YXATDAN O‘TISH DAVOM ETMOQDA!\n\n"+list+"\n\nJami: "+g.players.size+" ta / 40\n4–40 o‘yinchi. O‘yinga qo‘shilish uchun tugmani bosing.";}
 async function refreshLobby(g:G){if(!g.lobbyMessageId)return;try{const me=await bot.api.getMe();await bot.api.editMessageText(g.chat,g.lobbyMessageId,lobbyText(g),{reply_markup:new InlineKeyboard().url("🎮 O‘yinga qo‘shilish","https://t.me/"+me.username+"?start=join_"+g.chat)});}catch(e){console.error("Lobby update failed",e);}}
@@ -137,13 +138,12 @@ bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
  await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi. Qolgan balans: $"+w.dollars);
 });
 bot.command("sozlamalar",async c=>{
- const g=games.get(c.chat.id);
- if(!admins.has(c.from!.id)&&(!g||g.owner!==c.from!.id)){await c.reply("⛔ Admin panel faqat bot adminlari yoki lobby egasi uchun.");return;}
+ if(!await canAdmin(c.from!.id,c.chat.id)){await c.reply("⛔ Admin panel faqat guruh adminlari uchun.");return;}
  await c.reply("♛ LORDS CLUB — ADMIN PANEL\nBo‘limni tanlang:",{reply_markup:new InlineKeyboard().text("🛍 Xaridlar tarixi","admin:purchases:0").row().text("📊 Xaridlar statistikasi","admin:purchases:stats")});
 });
 bot.callbackQuery(/^admin:purchases:(\d+|stats)$/,async c=>{
- const g=games.get(c.callbackQuery.message!.chat.id);
- if(!admins.has(c.from.id)&&(!g||g.owner!==c.from.id)){await c.answerCallbackQuery({text:"Ruxsat yo‘q.",show_alert:true});return;}
+ const chatId=c.callbackQuery.message!.chat.id;
+ if(!await canAdmin(c.from.id,chatId)){await c.answerCallbackQuery({text:"Ruxsat yo‘q.",show_alert:true});return;}
  if(c.match[1]==="stats"){
   const total=purchaseHistory.length,amount=purchaseHistory.reduce((sum,x)=>sum+x.price,0),unique=new Set(purchaseHistory.map(x=>x.buyerId)).size;
   await c.answerCallbackQuery();
