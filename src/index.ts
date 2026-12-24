@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { Bot, InlineKeyboard, webhookCallback } from "grammy";
 import { createServer } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { adminHtml } from "./admin.js";
 import { env } from "./lib/env.js";
 import { shuffledRoles } from "./game/roles.js";
 import { tallyVotes } from "./game/voting.js";
@@ -302,7 +304,32 @@ bot.command("endgivawey",async c=>{
  const name=user&&"first_name" in user?(user.first_name||String(winner)):String(winner);
  await c.reply("🏆 GIVEAWAY YAKUNLANDI\n🎁 "+safe(g.prize)+"\n🥇 G‘olib: "+safe(name));
 });
-const server=createServer(async(req,res)=>{if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}res.writeHead(404);res.end("not found");});
+function adminAuthorized(req:any):boolean{
+ const configured=env.ADMIN_PANEL_PASSWORD;if(!configured)return false;
+ const header=String(req.headers.authorization||"");if(!header.startsWith("Basic "))return false;
+ let decoded="";try{decoded=Buffer.from(header.slice(6),"base64").toString("utf8");}catch{return false;}
+ const split=decoded.indexOf(":");if(split<0||decoded.slice(0,split)!=="admin")return false;
+ const supplied=Buffer.from(decoded.slice(split+1)),expected=Buffer.from(configured);
+ return supplied.length===expected.length&&timingSafeEqual(supplied,expected);
+}
+function requireAdmin(req:any,res:any):boolean{
+ if(adminAuthorized(req))return true;
+ res.writeHead(env.ADMIN_PANEL_PASSWORD?401:503,{"content-type":"text/plain; charset=utf-8","www-authenticate":'Basic realm="LORDS CLUB ADMIN", charset="UTF-8"',"cache-control":"no-store"});
+ res.end(env.ADMIN_PANEL_PASSWORD?"Admin parolini kiriting.":"Admin panel paroli sozlanmagan.");return false;
+}
+const server=createServer(async(req,res)=>{
+ if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}
+ if(req.url==="/admin"||req.url==="/admin/"){if(!requireAdmin(req,res))return;res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(adminHtml);return;}
+ if(req.url==="/admin/api"){
+  if(!requireAdmin(req,res))return;
+  let purchases:PurchaseRecord[]=[...purchaseHistory];
+  if(supabase){const {data,error}=await supabase.from("shop_purchases").select("telegram_id,display_name,username,item_name,price_dollars,purchased_at").order("purchased_at",{ascending:false}).limit(100);if(error)console.error("Admin panel purchase load failed:",error.message);else if(data)purchases=data.map((x:any)=>({buyerId:Number(x.telegram_id),buyerName:String(x.display_name),username:x.username??undefined,itemId:"",itemName:String(x.item_name),price:Number(x.price_dollars),chatId:0,purchasedAt:String(x.purchased_at)}));}
+  const active=[...games.values()].map(g=>({chatId:g.chat,phase:g.phase,day:g.day,players:g.players.size,alive:[...g.players.values()].filter(p=>p.alive).length}));
+  res.writeHead(200,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify({uptime:Math.floor((Date.now()-started)/1000),activeGames:active,purchaseCount:purchases.length,totalRevenue:purchases.reduce((s,p)=>s+p.price,0),purchases}));return;
+ }
+ if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}
+ res.writeHead(404);res.end("not found");
+});
 server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);await bot.api.setMyCommands([{command:"start",description:"Botni ishga tushirish"},{command:"game",description:"O‘yinni boshlash uchun lobby"},{command:"startgame",description:"O‘yinni boshlash"},{command:"profil",description:"Profil va balans"},{command:"dokon",description:"O‘yin do‘koni"},{command:"geroy",description:"Geroy darajasi va kuchaytirish"},{command:"sandiq",description:"Super sandiq va VIP"},{command:"money",description:"Dollar balansi"},{command:"give",description:"Olmos yuborish"},{command:"para",description:"Para so‘rovi"},{command:"mypara",description:"Para juftingiz"},{command:"dpara",description:"Parani bekor qilish"},{command:"help",description:"Buyruqlar ro‘yxati"}]);await bot.api.setChatMenuButton({menu_button:{type:"commands"}});if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
 process.once("SIGINT",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
 process.once("SIGTERM",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
