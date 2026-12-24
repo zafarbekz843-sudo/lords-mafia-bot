@@ -20,12 +20,23 @@ type Giveaway = { id:string; chat:number; creator:number; prize:string; particip
 const giveaways = new Map<string,Giveaway>();
 type PurchaseRecord = { buyerId:number; buyerName:string; username?:string; itemId:string; itemName:string; price:number; purchasedAt:string; chatId:number };
 const purchaseHistory: PurchaseRecord[] = [];
-const shopItems = [
-  { id:"mask", name:"🎭 Sirli niqob", price:150, description:"Profil uchun bezak" },
-  { id:"shield", name:"🛡 Himoya", price:300, description:"O‘yin do‘koni buyumi" },
-  { id:"sword", name:"⚔️ Qilich", price:500, description:"Inventar uchun maxsus buyum" },
-  { id:"crown", name:"👑 Toj", price:1000, description:"Premium profil bezagi" }
+type ShopItem = {id:string;name:string;price:number;currency:"dollars"|"diamonds";description:string};
+const shopItems:ShopItem[] = [
+ {id:"documents",name:"📁 Hujjatlar",price:100,currency:"dollars",description:"Rolingizni tekshirishmoqchi bo‘lsa, soxta hujjatlar bilan himoyalaning."},
+ {id:"shield",name:"🛡 Himoya",price:90,currency:"dollars",description:"Bir marta hayotingizni saqlab qoladi."},
+ {id:"vote_shield",name:"⚖️ Ovozdan himoya",price:1,currency:"diamonds",description:"Kunduzi osishga ovoz berishsa, bir marta saqlaydi."},
+ {id:"killer_shield",name:"⛑️ Qotildan himoya",price:40,currency:"dollars",description:"Qotil va Yollanma qotildan himoya."},
+ {id:"rifle",name:"🔫 Miltiq",price:1,currency:"diamonds",description:"Komissar va Don uchun himoyani ham teshib o‘tadigan o‘q."},
+ {id:"medicine_shield",name:"💊 Doridan himoya",price:100,currency:"dollars",description:"Kezuvchi dorisidan himoya."},
+ {id:"mask",name:"🎭 Maska",price:100,currency:"dollars",description:"Daydi sizni taniy olmaydi."},
+ {id:"hero",name:"🥷 Geroy",price:10,currency:"diamonds",description:"Kunduzi o‘q uzish imkonini beradi."},
+ {id:"slip_shield",name:"🪤 Sirpanishdan himoya",price:25,currency:"dollars",description:"Konchi sifatida sirpanib halok bo‘lishdan saqlaydi."},
+ {id:"hero_shield",name:"🔰 Geroydan himoya",price:2,currency:"diamonds",description:"Geroy hujumidan omon qoladi."}
 ];
+const chestLastOpened = new Map<number,number>();
+const vipUntil = new Map<number,number>();
+const chestPending = new Set<number>();
+const MONTH_MS = 30*24*60*60*1000;
 const admins = new Set((env.ADMIN_TELEGRAM_IDS||"").split(",").map(Number).filter(Boolean));
 const bot = new Bot(env.BOT_TOKEN);
 const started = Date.now();
@@ -65,7 +76,7 @@ async function night(g:G){g.phase="night";g.actions.clear();await bot.api.sendMe
 async function day(g:G){g.phase="day";await bot.api.sendMessage(g.chat,"☀️ "+g.day+"-KUN. Muhokama uchun 2 daqiqa 30 soniya.");later(g,150000,async()=>{g.phase="vote";g.votes.clear();await bot.api.sendMessage(g.chat,"🗳 Kimni chiqaramiz? 30 soniya.",{reply_markup:targets(g,"vote")});later(g,30000,async()=>{const r=tallyVotes([...g.votes].map(([voterId,targetId])=>({voterId,targetId})));if(!r.winnerId||r.tied){await bot.api.sendMessage(g.chat,"⚖️ Ovoz teng. Hech kim chiqarilmadi.");await night(g);return;}g.target=r.winnerId;g.phase="trial";g.trial.clear();await bot.api.sendMessage(g.chat,"⚖️ "+safe(g.players.get(g.target)!.name)+" osilsinmi? 15 soniya.",{reply_markup:new InlineKeyboard().text("👍 Ha","trial:y").text("👎 Yo‘q","trial:n")});later(g,15000,async()=>{const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;const p=g.players.get(g.target!);if(yes>no&&p){p.alive=false;await bot.api.sendMessage(g.chat,"☠️ "+safe(p.name)+" osildi. Roli: "+p.role?.name);}else await bot.api.sendMessage(g.chat,"🕊 Hech kim osilmadi.");if(!(await check(g)))await night(g);});});});}
 async function begin(g:G){const ps=alive(g);if(ps.length<4)throw Error("Kamida 4 o‘yinchi kerak.");for(const n of [3,2,1]){await bot.api.sendMessage(g.chat,"⏳ "+n+"...");await new Promise(r=>setTimeout(r,1000));}const rs=shuffledRoles(ps.length);ps.forEach((p,i)=>p.role=rs[i]);g.day=1;for(const p of ps){try{const mafia=p.role.team==="mafia"?ps.filter(x=>x.role?.team==="mafia"&&x.id!==p.id).map(x=>x.name).join(", "):"";await bot.api.sendMessage(p.id,"♛ LORDS CLUB MAFIA\nRolingiz: "+p.role.name+"\n"+p.role.description+(mafia?"\nMafia sheriklari: "+mafia:""));}catch{}}await day(g);}
 bot.command("start",async c=>{const arg=c.match?.trim()||"";if(c.chat.type==="private"&&arg.startsWith("join_")){const id=Number(arg.slice(5)),g=games.get(id);if(!g||g.phase!=="lobby"){await c.reply("Lobby faol emas.");return;}const u=c.from!;if(!g.players.has(u.id)){if(g.players.size>=40){await c.reply("Lobby to‘la (40/40).");return;}g.players.set(u.id,{id:u.id,name:u.first_name,alive:true});}await c.reply("✅ O‘yinga qo‘shildingiz. Guruhga qayting.");await refreshLobby(g);await bot.api.sendMessage(id,"➕ "+safe(u.first_name)+" o‘yinga qo‘shildi. "+g.players.size+"/40");return;}await c.reply("♛ LORDS CLUB MAFIA\nGuruhda /game yozib lobby oching. Avval botga /start yuboring.");});
-bot.command("help",c=>c.reply("♛ LORDS CLUB — BUYRUQLAR\n/game — lobby\n/startgame — o‘yinni boshlash\n/profil — profil\n/dokon — do‘kon\n/givawey <sovrin> — giveaway ochish\n/endgivawey — giveaway yakunlash\n/para — Reply orqali ❤️ para so‘rovi\n/dpara — para munosabatini bekor qilish 💔\n/mypara — para juftingiz\n/money — balans / reply orqali dollar\n/give <son> — reply orqali olmos\n/sozlamalar — admin sozlamalari"));
+bot.command("help",c=>c.reply("♛ LORDS CLUB — BUYRUQLAR\n/game — lobby\n/startgame — o‘yinni boshlash\n/profil — profil\n/dokon — do‘kon\n/sandiq — sandiqlar\n/givawey <sovrin> — giveaway ochish\n/endgivawey — giveaway yakunlash\n/para — Reply orqali ❤️ para so‘rovi\n/dpara — para munosabatini bekor qilish 💔\n/mypara — para juftingiz\n/money — balans / reply orqali dollar\n/give <son> — reply orqali olmos\n/sozlamalar — admin sozlamalari"));
 bot.command("game",async c=>{if(c.chat.type==="private"){await c.reply("Guruhda ishlating.");return;}const old=games.get(c.chat.id);if(old){clear(old);games.delete(c.chat.id);}const g:G={chat:c.chat.id,owner:c.from!.id,phase:"lobby",day:0,players:new Map(),votes:new Map(),trial:new Map(),actions:new Map()};games.set(g.chat,g);const me=await bot.api.getMe();const sent=await c.reply(lobbyText(g),{reply_markup:new InlineKeyboard().url("🎮 O‘yinga qo‘shilish","https://t.me/"+me.username+"?start=join_"+g.chat)});g.lobbyMessageId=sent.message_id;});
 bot.command("leave",async c=>{const g=games.get(c.chat.id);if(!g||g.phase!=="lobby"){await c.reply("Faol ro‘yxatdan o‘tish yo‘q.");return;}if(!g.players.delete(c.from!.id)){await c.reply("Siz lobbyda emassiz.");return;}await refreshLobby(g);await c.reply("Siz o‘yindan chiqdingiz.");});
 bot.command("startgame",async c=>{const g=games.get(c.chat.id);if(!g||g.phase!=="lobby"){await c.reply("Lobby yo‘q. /game yozing.");return;}if(!admin(c.from!.id,g)){await c.reply("Faqat admin boshlashi mumkin.");return;}try{await begin(g);}catch(e){await c.reply((e as Error).message);}});
@@ -126,24 +137,56 @@ bot.command("dpara",async c=>{
 });
 bot.command("dokon",async c=>{
  const w=wallet(c.from!.id),kb=new InlineKeyboard();
- for(const item of shopItems)kb.text(item.name+" — $"+item.price,"shop:"+item.id).row();
- await c.reply("🛍 LORDS CLUB DO‘KONI\n💰 Balans: $"+w.dollars+" | 💎 "+w.diamonds+"\nXarid uchun buyumni tanlang:",{reply_markup:kb});
+ for(const item of shopItems)kb.text(item.name+" — "+(item.currency==="dollars"?"$":"💎")+item.price,"shop:"+item.id).row();
+ await c.reply("🛍 LORDS CLUB DO‘KONI\n💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+"\n\nBuyumni tanlang:",{reply_markup:kb});
 });
 bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
  const item=shopItems.find(x=>x.id===c.match[1]),w=wallet(c.from.id);
  if(!item){await c.answerCallbackQuery({text:"Buyum topilmadi."});return;}
- const p=profile(c.from.id);
+ const p=profile(c.from.id),balance=item.currency==="dollars"?w.dollars:w.diamonds;
  if(p.inventory.includes(item.name)){await c.answerCallbackQuery({text:"Bu buyum sizda bor."});return;}
- if(w.dollars<item.price){await c.answerCallbackQuery({text:"Dollar yetarli emas.",show_alert:true});return;}
- w.dollars-=item.price;p.inventory.push(item.name);
- const purchase:PurchaseRecord={buyerId:c.from.id,buyerName:c.from.first_name,username:c.from.username,itemId:item.id,itemName:item.name,price:item.price,purchasedAt:new Date().toISOString(),chatId:c.callbackQuery.message?.chat.id??0};
+ if(balance<item.price){await c.answerCallbackQuery({text:item.currency==="dollars"?"Dollar yetarli emas.":"Olmos yetarli emas.",show_alert:true});return;}
+ if(item.currency==="dollars")w.dollars-=item.price;else w.diamonds-=item.price;
+ p.inventory.push(item.name);
+ const purchase:PurchaseRecord={buyerId:c.from.id,buyerName:c.from.first_name,username:c.from.username,itemId:item.id,itemName:item.name,price:item.currency==="dollars"?item.price:0,purchasedAt:new Date().toISOString(),chatId:c.callbackQuery.message?.chat.id??0};
  purchaseHistory.push(purchase);
- if(supabase){
+ if(supabase&&item.currency==="dollars"){
   const {error}=await supabase.from("shop_purchases").insert({telegram_id:purchase.buyerId,display_name:purchase.buyerName,username:purchase.username??null,item_id:purchase.itemId,item_name:purchase.itemName,price_dollars:purchase.price,chat_id:purchase.chatId,purchased_at:purchase.purchasedAt});
   if(error)console.error("Purchase audit insert failed:",error.message);
  }
  await c.answerCallbackQuery({text:"Xarid qilindi!"});
- await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi. Qolgan balans: $"+w.dollars);
+ await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi.\n💰 $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds));
+});
+bot.command("sandiq",async c=>{
+ const id=c.from!.id,now=Date.now(),vip=(vipUntil.get(id)||0)>now,last=chestLastOpened.get(id)||0;
+ const kb=new InlineKeyboard().text("🎁 Super sandiq — 10 💎","chest:open").row().text("⭐️ VIP User — 45 💎","chest:vip");
+ const vipText=vip?"Faol, "+Math.ceil(((vipUntil.get(id)||now)-now)/86400000)+" kun qoldi.":"Faol emas.";
+ const cooldown=last+MONTH_MS-now;
+ await c.reply("🎁 SANDIQLAR\n\n💰 Super sandiq — 10 💎. Ichida 10 ta raqam bor. Tanlangan raqam orqali 5 000 💵 dan 15 000 💵 gacha yutishingiz mumkin. Oddiy foydalanuvchi 30 kunda 1 marta ochadi.\n\n⭐️ VIP User — 45 💎. 30 kun davomida sandiqni cheksiz ochish imkoniyati. VIP davrida pullik xabarlar uchun pul yechilmaydi.\n\n⭐️ VIP holati: "+vipText+(vip?"":"\n"+(cooldown>0?"Keyingi ochish: "+Math.ceil(cooldown/86400000)+" kundan keyin.":"Sandiq ochishga tayyorsiz.")),{reply_markup:kb});
+});
+bot.callbackQuery("chest:vip",async c=>{
+ const id=c.from.id,w=wallet(id),now=Date.now();
+ if((vipUntil.get(id)||0)>now){await c.answerCallbackQuery({text:"VIP allaqachon faol.",show_alert:true});return;}
+ if(w.diamonds<45){await c.answerCallbackQuery({text:"VIP uchun 45 💎 kerak.",show_alert:true});return;}
+ w.diamonds-=45;vipUntil.set(id,now+MONTH_MS);
+ await c.answerCallbackQuery({text:"VIP 30 kunga faollashtirildi!"});
+ await c.editMessageText("⭐️ VIP USER FAOL!\n30 kun davomida sandiqni cheksiz ochishingiz mumkin.\n💎 Qoldiq: "+balanceText(w.diamonds));
+});
+bot.callbackQuery("chest:open",async c=>{
+ const id=c.from.id,now=Date.now(),vip=(vipUntil.get(id)||0)>now,last=chestLastOpened.get(id)||0,w=wallet(id);
+ if(chestPending.has(id)){await c.answerCallbackQuery({text:"Avval ochiq sandiqdagi raqamni tanlang."});return;}
+ if(!vip&&now-last<MONTH_MS){await c.answerCallbackQuery({text:"Sandiqni 30 kunda 1 marta ochish mumkin.",show_alert:true});return;}
+ if(w.diamonds<10){await c.answerCallbackQuery({text:"Sandiq uchun 10 💎 kerak.",show_alert:true});return;}
+ w.diamonds-=10;if(!vip)chestLastOpened.set(id,now);chestPending.add(id);
+ const kb=new InlineKeyboard();for(let n=1;n<=10;n++){kb.text(String(n),"chest:pick:"+n);if(n%5===0)kb.row();}
+ await c.answerCallbackQuery({text:"Sandiq ochildi! Raqam tanlang."});
+ await c.editMessageText("🎁 SUPER SANDIQ\nIchidagi 10 raqamdan bittasini tanlang:",{reply_markup:kb});
+});
+bot.callbackQuery(/^chest:pick:([1-9]|10)$/,async c=>{
+ const id=c.from.id;if(!chestPending.has(id)){await c.answerCallbackQuery({text:"Bu sandiq allaqachon ochilgan."});return;}
+ chestPending.delete(id);const number=Number(c.match[1]),prize=5000+Math.floor(Math.random()*10001);wallet(id).dollars+=prize;
+ await c.answerCallbackQuery({text:"🎉 "+prize+" 💵 yutdingiz!"});
+ await c.editMessageText("🎉 TABRIKLAYMIZ!\n🔢 Tanlangan raqam: "+number+"\n💰 Yutuq: "+prize+" 💵\nBalans: $"+balanceText(wallet(id).dollars));
 });
 bot.command("sozlamalar",async c=>{
  if(!await canAdmin(c.from!.id,c.chat.id)){await c.reply("⛔ Admin panel faqat guruh adminlari uchun.");return;}
@@ -195,6 +238,6 @@ bot.command("endgivawey",async c=>{
  await c.reply("🏆 GIVEAWAY YAKUNLANDI\n🎁 "+safe(g.prize)+"\n🥇 G‘olib: "+safe(name));
 });
 const server=createServer(async(req,res)=>{if(req.url==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}res.writeHead(404);res.end("not found");});
-server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
+server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);await bot.api.setMyCommands([{command:"start",description:"Botni ishga tushirish"},{command:"game",description:"O‘yinni boshlash uchun lobby"},{command:"startgame",description:"O‘yinni boshlash"},{command:"profil",description:"Profil va balans"},{command:"dokon",description:"O‘yin do‘koni"},{command:"sandiq",description:"Super sandiq va VIP"},{command:"money",description:"Dollar balansi"},{command:"give",description:"Olmos yuborish"},{command:"para",description:"Para so‘rovi"},{command:"mypara",description:"Para juftingiz"},{command:"dpara",description:"Parani bekor qilish"},{command:"help",description:"Buyruqlar ro‘yxati"}]);await bot.api.setChatMenuButton({menu_button:{type:"commands"}});if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
 process.once("SIGINT",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
 process.once("SIGTERM",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
