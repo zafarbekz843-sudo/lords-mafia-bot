@@ -122,7 +122,7 @@ bot.command("givawey",async c=>{
  g.messageId=sent.message_id;
 });
 bot.callbackQuery(/^gw_join:(.+)$/,async c=>{
- const g=giveaways.get(c.match[1]);
+ const g=giveaways.get(c.match[1]!);
  if(!g||!g.active){await c.answerCallbackQuery({text:"Giveaway yakunlangan."});return;}
  g.participants.add(c.from.id);await c.answerCallbackQuery({text:"Qatnashdingiz!"});
  try{await c.editMessageText("🎁 LORDS CLUB GIVEAWAY\\n🏆 "+safe(g.prize)+"\\n👥 Qatnashchilar: "+g.participants.size,{reply_markup:new InlineKeyboard().text("🎉 Qatnashish","gw_join:"+g.id)});}catch{}
@@ -132,7 +132,7 @@ bot.command("endgivawey",async c=>{
  if(!g){await c.reply("Faol giveaway topilmadi.");return;}
  g.active=false;const ids=[...g.participants];
  if(!ids.length){await c.reply("🎁 Giveaway yakunlandi, qatnashchilar bo‘lmadi.");return;}
- const winner=ids[Math.floor(Math.random()*ids.length)],user=await bot.api.getChat(winner).catch(()=>null);
+ const winner=ids[Math.floor(Math.random()*ids.length)]!,user=await bot.api.getChat(winner).catch(()=>null);
  const name=user&&"first_name" in user?(user.first_name||String(winner)):String(winner);
  await c.reply("🏆 GIVEAWAY YAKUNLANDI\\n🎁 "+safe(g.prize)+"\\n🥇 G‘olib: "+safe(name));
 });
