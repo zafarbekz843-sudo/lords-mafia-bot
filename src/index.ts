@@ -17,6 +17,8 @@ const paraByUser = new Map<number,ParaPair>();
 const profiles = new Map<number,{games:number;wins:number;losses:number;inventory:string[]}>();
 type Giveaway = { id:string; chat:number; creator:number; prize:string; participants:Set<number>; messageId?:number; active:boolean };
 const giveaways = new Map<string,Giveaway>();
+type PurchaseRecord = { buyerId:number; buyerName:string; username?:string; itemId:string; itemName:string; price:number; purchasedAt:string; chatId:number };
+const purchaseHistory: PurchaseRecord[] = [];
 const shopItems = [
   { id:"mask", name:"🎭 Sirli niqob", price:150, description:"Profil uchun bezak" },
   { id:"shield", name:"🛡 Himoya", price:300, description:"O‘yin do‘koni buyumi" },
@@ -130,8 +132,29 @@ bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
  if(p.inventory.includes(item.name)){await c.answerCallbackQuery({text:"Bu buyum sizda bor."});return;}
  if(w.dollars<item.price){await c.answerCallbackQuery({text:"Dollar yetarli emas.",show_alert:true});return;}
  w.dollars-=item.price;p.inventory.push(item.name);
+ purchaseHistory.push({buyerId:c.from.id,buyerName:c.from.first_name,username:c.from.username,itemId:item.id,itemName:item.name,price:item.price,purchasedAt:new Date().toISOString(),chatId:c.callbackQuery.message?.chat.id??0});
  await c.answerCallbackQuery({text:"Xarid qilindi!"});
  await c.editMessageText("✅ "+item.name+" inventaringizga qo‘shildi. Qolgan balans: $"+w.dollars);
+});
+bot.command("sozlamalar",async c=>{
+ const g=games.get(c.chat.id);
+ if(!admins.has(c.from!.id)&&(!g||g.owner!==c.from!.id)){await c.reply("⛔ Admin panel faqat bot adminlari yoki lobby egasi uchun.");return;}
+ await c.reply("♛ LORDS CLUB — ADMIN PANEL\nBo‘limni tanlang:",{reply_markup:new InlineKeyboard().text("🛍 Xaridlar tarixi","admin:purchases:0").row().text("📊 Xaridlar statistikasi","admin:purchases:stats")});
+});
+bot.callbackQuery(/^admin:purchases:(\d+|stats)$/,async c=>{
+ const g=games.get(c.callbackQuery.message!.chat.id);
+ if(!admins.has(c.from.id)&&(!g||g.owner!==c.from.id)){await c.answerCallbackQuery({text:"Ruxsat yo‘q.",show_alert:true});return;}
+ if(c.match[1]==="stats"){
+  const total=purchaseHistory.length,amount=purchaseHistory.reduce((sum,x)=>sum+x.price,0),unique=new Set(purchaseHistory.map(x=>x.buyerId)).size;
+  await c.answerCallbackQuery();
+  await c.editMessageText("📊 XARIDLAR STATISTIKASI\n🧾 Jami xarid: "+total+"\n💰 Jami tushum: $"+amount+"\n👥 Xarid qilganlar: "+unique+"\n\nEslatma: tarix hozircha server xotirasida saqlanadi.");
+  return;
+ }
+ const page=Number(c.match[1]),size=10,rows=[...purchaseHistory].reverse().slice(page*size,(page+1)*size),pages=Math.max(1,Math.ceil(purchaseHistory.length/size));
+ const body=rows.length?rows.map((x,i)=>(page*size+i+1)+". "+safe(x.buyerName)+(x.username?" (@"+safe(x.username)+")":"")+"\n🆔 "+x.buyerId+"\n🛒 "+safe(x.itemName)+" — $"+x.price+"\n🕒 "+new Date(x.purchasedAt).toLocaleString("uz-UZ",{timeZone:"Asia/Tashkent"})+" (Toshkent)").join("\n\n"):"Hozircha xaridlar yo‘q.";
+ const kb=new InlineKeyboard();if(page>0)kb.text("⬅️ Oldingi","admin:purchases:"+(page-1));if((page+1)*size<purchaseHistory.length)kb.text("Keyingi ➡️","admin:purchases:"+(page+1));kb.row().text("📊 Statistika","admin:purchases:stats");
+ await c.answerCallbackQuery();
+ await c.editMessageText("🛍 XARIDLAR TARIXI\nSahifa "+(page+1)+"/"+pages+"\n\n"+body+"\n\n⚠️ Server qayta ishga tushsa, tarix hozircha tozalanadi.",{reply_markup:kb});
 });
 bot.command("givawey",async c=>{
  if(c.chat.type==="private"){await c.reply("Giveaway guruhda ochiladi.");return;}
