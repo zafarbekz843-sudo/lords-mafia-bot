@@ -210,6 +210,119 @@ function heroMenuText(id:number){
  const nextText=next?"\n\n⬆️ Keyingi daraja: "+(level+1)+"-daraja — "+next.price+(next.currency==="dollars"?" 💵":" 💎"):"\n\n👑 Siz maksimal darajadasiz!";
  return "🥷 GEROY — SHAXSIY QAHRAMON\n\n⭐ Daraja: "+level+"/5\n⚔️ O‘yin davomida hujum limiti: "+heroAttackLimits[level]+" ta\n💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+nextText+"\n\n📌 Har bir hujum urinishida limit bittaga kamayadi. Darajalar akkauntingizda saqlanadi."+(level===1?"\n🔒 1-darajada hujum qilish imkoniyati yo‘q.":"")+(level===5?"\n🔥 5-darajada hujumlar cheksiz.":"");
 }
+
+type PendingAuctionBid = { auctionId:string; chatId:number; messageId:number };
+const pendingAuctionBids = new Map<number,PendingAuctionBid>();
+async function auctionWallet(id:number,name:string){
+ if(!supabase)throw new Error("Supabase ulanmagan.");
+ const {data,error}=await supabase.from("mafia_wallets").select("user_id,display_name,dollars,diamonds").eq("user_id",id).maybeSingle();
+ if(error)throw error;
+ if(data){wallets.set(id,{dollars:Number(data.dollars),diamonds:Number(data.diamonds)});return data;}
+ const w=wallet(id),row={user_id:id,display_name:name,dollars:Number.isFinite(w.dollars)?w.dollars:9999999999,diamonds:Number.isFinite(w.diamonds)?w.diamonds:9999999999};
+ const {error:up}=await supabase.from("mafia_wallets").upsert(row,{onConflict:"user_id"});
+ if(up)throw up;
+ wallets.set(id,{dollars:Number(row.dollars),diamonds:Number(row.diamonds)});
+ return row;
+}
+async function getAuctionText(id:string){
+ const {data:a,error}=await supabase.from("mafia_auctions").select("*").eq("id",id).single();
+ if(error||!a)return "Auksion topilmadi.";
+ const {data:bids}=await supabase.from("mafia_auction_bids").select("bidder_id,bidder_name,amount").eq("auction_id",id).order("amount",{ascending:false}).limit(10);
+ const top=(bids||[]).map((b:any,i:number)=>(i+1)+". "+safe(b.bidder_name)+" — "+Number(b.amount).toLocaleString("en-US")+" "+(a.auction_type==="diamond"?"💵":"💎")).join("\n");
+ if(a.auction_type==="hero"){
+  const {data:h}=await supabase.from("mafia_heroes").select("hero_name,level,ammo,ammo_capacity,shield,points").eq("id",a.hero_id).maybeSingle();
+  return "🤩 Geroy auksioni\n\n🥷 Geroy: "+safe(h?.hero_name||"Geroy")+"\nDaraja: "+(h?.level||1)+" | Patron: "+(h?.ammo||0)+"/"+(h?.ammo_capacity||10)+"\nHimoya: "+(h?.shield||0)+" | Ball: "+(h?.points||0)+"\nSotuvchi: "+safe(a.seller_name)+"\n\n💎 Eng yuqori takliflar:\n"+(top||"Hali taklif yo‘q.")+"\n\nEng katta taklif egasi g‘olib bo‘ladi.";
+ }
+ return "🤩 Olmos auksioni\n\n"+safe(a.seller_name)+" kim oshdi savdosiga "+a.item_amount+" ta 💎 qo‘ydi.\n\n💵 Eng yuqori takliflar:\n"+(top||"Hali taklif yo‘q.")+"\n\nEng katta taklif egasi g‘olib bo‘ladi.";
+}
+async function refreshAuction(id:string,chatId:number,messageId:number){
+ const body=await getAuctionText(id);
+ await bot.api.editMessageText(chatId,messageId,body,{reply_markup:new InlineKeyboard().text("💵 Pul tikish","auc_bid:"+id).text("🛑 To‘xtatish","auc_stop:"+id)});
+}
+bot.command("auksion",async c=>{
+ if(c.chat.type==="private"){await c.reply("Auksionni guruhda oching.");return;}
+ if(!supabase){await c.reply("Supabase ulanmagan.");return;}
+ const amount=Number((c.match||"").trim());
+ if(!Number.isSafeInteger(amount)||amount<1||amount>100000){await c.reply("Foydalanish: /auksion 1\nBu yerda 1 — savdoga qo‘yiladigan olmos soni.");return;}
+ try{
+  await auctionWallet(c.from!.id,c.from!.first_name);
+  const {data:hero}=await supabase.from("mafia_heroes").select("id").eq("owner_id",c.from!.id).maybeSingle();
+  const {data:started,error}=await supabase.rpc("mafia_auction_start",{p_chat_id:c.chat.id,p_seller_id:c.from!.id,p_seller_name:c.from!.first_name,p_type:"diamond",p_item_amount:amount,p_hero_id:null});
+  if(error)throw error;
+  if(!started?.ok){await c.reply(started?.reason==="active_exists"?"Bu guruhda allaqachon faol auksion bor.":"Olmos balansi yetarli emas.");return;}
+  const sent=await c.reply("🤩 Olmos auksioni\n\n"+safe(c.from!.first_name)+" kim oshdi savdosiga "+amount+" ta 💎 qo‘ydi.\n\n💵 Eng yuqori takliflar:\nHali taklif yo‘q.\n\nEng katta taklif egasi g‘olib bo‘ladi.",{reply_markup:new InlineKeyboard().text("💵 Pul tikish","auc_bid:"+started.auction_id).text("🛑 To‘xtatish","auc_stop:"+started.auction_id)});
+  await supabase.from("mafia_auctions").update({message_id:sent.message_id}).eq("id",started.auction_id);
+ }catch(e){console.error("Diamond auction start:",e);await c.reply("Auksion ochilmadi. Balans yoki baza bilan bog‘liq xatolik.");}
+});
+bot.command("gauksion",async c=>{
+ if(c.chat.type==="private"){await c.reply("Geroy auksionini guruhda oching.");return;}
+ if(!supabase){await c.reply("Supabase ulanmagan.");return;}
+ try{
+  const level=heroLevel(c.from!.id);
+  let {data:h,error}=await supabase.from("mafia_heroes").select("*").eq("owner_id",c.from!.id).maybeSingle();
+  if(error)throw error;
+  if(!h&&level>0){
+   const {data:created,error:ce}=await supabase.from("mafia_heroes").insert({owner_id:c.from!.id,hero_name:"Geroy",level}).select("*").single();
+   if(ce)throw ce;h=created;
+  }
+  if(!h){await c.reply("Sizda Geroy yo‘q. Avval /dokon orqali Geroy oling.");return;}
+  await auctionWallet(c.from!.id,c.from!.first_name);
+  const {data:started,error:se}=await supabase.rpc("mafia_auction_start",{p_chat_id:c.chat.id,p_seller_id:c.from!.id,p_seller_name:c.from!.first_name,p_type:"hero",p_item_amount:1,p_hero_id:h.id});
+  if(se)throw se;
+  if(!started?.ok){await c.reply(started?.reason==="active_exists"?"Bu guruhda allaqachon faol auksion bor.":"Geroy topilmadi yoki auksion ochilmadi.");return;}
+  const sent=await c.reply(await getAuctionText(started.auction_id),{reply_markup:new InlineKeyboard().text("💵 Pul tikish","auc_bid:"+started.auction_id).text("🛑 To‘xtatish","auc_stop:"+started.auction_id)});
+  await supabase.from("mafia_auctions").update({message_id:sent.message_id}).eq("id",started.auction_id);
+ }catch(e){console.error("Hero auction start:",e);await c.reply("Geroy auksionini ochishda xatolik yuz berdi.");}
+});
+bot.callbackQuery(/^auc_bid:([0-9a-f-]+)$/i,async c=>{
+ if(!supabase){await c.answerCallbackQuery({text:"Baza ulanmagan.",show_alert:true});return;}
+ const id=c.match[1]!;
+ const {data:a}=await supabase.from("mafia_auctions").select("seller_id,chat_id,status").eq("id",id).maybeSingle();
+ if(!a||a.status!=="active"){await c.answerCallbackQuery({text:"Auksion yakunlangan.",show_alert:true});return;}
+ if(Number(a.seller_id)===c.from.id){await c.answerCallbackQuery({text:"O‘z auksioningizga pul tika olmaysiz.",show_alert:true});return;}
+ pendingAuctionBids.set(c.from.id,{auctionId:id,chatId:Number(a.chat_id),messageId:c.callbackQuery.message?.message_id||0});
+ await c.answerCallbackQuery();
+ await c.reply("💵 Taklif summasini yuboring. Taklifingiz balansingizdan vaqtincha band qilinadi. Taklifni faqat oshirish mumkin.");
+});
+bot.callbackQuery(/^auc_stop:([0-9a-f-]+)$/i,async c=>{
+ if(!supabase){await c.answerCallbackQuery({text:"Baza ulanmagan.",show_alert:true});return;}
+ const id=c.match[1]!;
+ const {data:a}=await supabase.from("mafia_auctions").select("seller_id,chat_id,message_id,auction_type,item_amount").eq("id",id).maybeSingle();
+ if(!a||Number(a.seller_id)!==c.from.id){await c.answerCallbackQuery({text:"Faqat sotuvchi auksionni to‘xtata oladi.",show_alert:true});return;}
+ const {data:r,error}=await supabase.rpc("mafia_auction_finish",{p_auction_id:id,p_actor_id:c.from.id});
+ if(error||!r?.ok){await c.answerCallbackQuery({text:"Auksionni yakunlab bo‘lmadi.",show_alert:true});return;}
+ pendingAuctionBids.forEach((v,k)=>{if(v.auctionId===id)pendingAuctionBids.delete(k);});
+ await c.answerCallbackQuery({text:"Auksion yakunlandi!"});
+ const {data:bids}=await supabase.from("mafia_auction_bids").select("bidder_id,bidder_name,amount").eq("auction_id",id).order("amount",{ascending:false}).limit(1);
+ const winner=bids?.[0];
+ if(!winner){
+  await bot.api.editMessageText(Number(a.chat_id),Number(a.message_id),"🤩 Auksion yakunlandi!\n\nTaklif bo‘lmadi. Sovrin sotuvchiga qaytarildi.");
+ }else{
+  const unit=a.auction_type==="diamond"?"💵":"💎";
+  const prize=a.auction_type==="diamond"?a.item_amount+" ta 💎":"🥷 Geroy";
+  await bot.api.editMessageText(Number(a.chat_id),Number(a.message_id),"🤩 Auksion yakunlandi!\n\n🏆 "+safe(winner.bidder_name)+" — "+Number(winner.amount).toLocaleString("en-US")+" "+unit+"\n🎁 Yutuq: "+prize+"\n💵 Sotuvchi "+Number(winner.amount).toLocaleString("en-US")+" "+unit+" oldi.\n\nQolgan takliflar egalariga qaytarildi.");
+ }
+});
+bot.on("message:text",async c=>{
+ const pending=pendingAuctionBids.get(c.from.id);
+ if(!pending||/^\//.test(c.message.text.trim()))return;
+ const amount=Number(c.message.text.trim());
+ if(!Number.isSafeInteger(amount)||amount<1){await c.reply("Butun musbat summa yuboring, masalan: 100.");return;}
+ if(!supabase){pendingAuctionBids.delete(c.from.id);return;}
+ try{
+  await auctionWallet(c.from.id,c.from.first_name);
+  const {data:r,error}=await supabase.rpc("mafia_auction_place_bid",{p_auction_id:pending.auctionId,p_bidder_id:c.from.id,p_bidder_name:c.from.first_name,p_amount:amount});
+  if(error)throw error;
+  if(!r?.ok){
+   const msg=r?.reason==="balance"?"Balans yetarli emas.":r?.reason==="raise"?"Yangi taklif avvalgisidan yuqori bo‘lishi kerak.":r?.reason==="seller"?"O‘z auksioningizga taklif bera olmaysiz.":"Auksion faol emas.";
+   await c.reply(msg);return;
+  }
+  pendingAuctionBids.delete(c.from.id);
+  await c.reply("✅ Taklif qabul qilindi: "+amount+" "+(await supabase.from("mafia_auctions").select("auction_type").eq("id",pending.auctionId).single()).data?.auction_type==="diamond"?"💵":"💎");
+  await refreshAuction(pending.auctionId,pending.chatId,pending.messageId);
+ }catch(e){console.error("Auction bid:",e);await c.reply("Taklifni qabul qilishda xatolik. Qayta urinib ko‘ring.");}
+});
+
 bot.command("geroy",async c=>{
  const id=c.from!.id,level=heroLevel(id),kb=new InlineKeyboard();
  if(level>0&&level<5)kb.text("⬆️ Darajani ko‘tarish","hero:upgrade").row();
@@ -223,7 +336,7 @@ bot.callbackQuery("hero:upgrade",async c=>{
  const w=wallet(id),balance=cost.currency==="dollars"?w.dollars:w.diamonds;
  if(balance<cost.price){await c.answerCallbackQuery({text:"Keyingi daraja uchun "+cost.price+(cost.currency==="dollars"?" 💵":" 💎")+" kerak.",show_alert:true});return;}
  if(cost.currency==="dollars")w.dollars-=cost.price;else w.diamonds-=cost.price;
- heroLevels.set(id,next);
+ heroLevels.set(id,next);if(supabase){const {error}=await supabase.from("mafia_heroes").upsert({owner_id:id,hero_name:"Geroy",level:next},{onConflict:"owner_id"});if(error)console.error("Hero upgrade save failed:",error.message);}
  await c.answerCallbackQuery({text:"🥷 Geroy "+next+"-darajaga ko‘tarildi!"});
  const kb=new InlineKeyboard();if(next<5)kb.text("⬆️ Darajani ko‘tarish","hero:upgrade").row();kb.text("🎁 Geroyni sovg‘a qilish","hero:gift");
  await c.editMessageText(heroMenuText(id),{reply_markup:kb});
@@ -236,7 +349,7 @@ bot.command("geroysovga",async c=>{
  if(c.chat.type==="private"||!to||to.is_bot||to.id===from.id){await c.reply("🎁 Guruhda sovg‘a oluvchining xabariga Reply qilib /geroysovga yozing.");return;}
  if(heroLevel(to.id)>0){await c.reply("Bu o‘yinchida allaqachon Geroy bor. Uning darajasi o‘zgarmaydi.");return;}
  if(w.diamonds<heroGiftCost){await c.reply("Sovg‘a uchun 10 💎 kerak.");return;}
- w.diamonds-=heroGiftCost;heroLevels.set(to.id,1);profile(to.id).inventory.push("🥷 Geroy");
+ w.diamonds-=heroGiftCost;heroLevels.set(to.id,1);if(supabase){const {error}=await supabase.from("mafia_heroes").upsert({owner_id:to.id,hero_name:"Geroy",level:1},{onConflict:"owner_id"});if(error)console.error("Gift hero save failed:",error.message);}profile(to.id).inventory.push("🥷 Geroy");
  await c.reply("🎁 "+safe(to.first_name)+" ga 1-darajali Geroy sovg‘a qilindi!\n💎 Qoldiq: "+balanceText(w.diamonds));
  try{await bot.api.sendMessage(to.id,"🎁 Sizga "+safe(from.first_name)+" 1-darajali 🥷 Geroy sovg‘a qildi!\n/geroy buyrug‘i orqali ko‘ring.");}catch{}
 });
@@ -279,7 +392,7 @@ bot.callbackQuery(/^shop:([a-z0-9_]+)$/,async c=>{
  if(balance<item.price){await c.answerCallbackQuery({text:item.currency==="dollars"?"Dollar yetarli emas.":"Olmos yetarli emas.",show_alert:true});return;}
  if(item.currency==="dollars")w.dollars-=item.price;else w.diamonds-=item.price;
  p.inventory.push(item.name);
- if(item.id==="hero")heroLevels.set(c.from.id,1);
+ if(item.id==="hero"){heroLevels.set(c.from.id,1);if(supabase){const {error}=await supabase.from("mafia_heroes").upsert({owner_id:c.from.id,hero_name:"Geroy",level:1},{onConflict:"owner_id"});if(error)console.error("Hero save failed:",error.message);}}
  const purchase:PurchaseRecord={buyerId:c.from.id,buyerName:c.from.first_name,username:c.from.username,itemId:item.id,itemName:item.name,price:item.currency==="dollars"?item.price:0,purchasedAt:new Date().toISOString(),chatId:c.callbackQuery.message?.chat.id??0};
  purchaseHistory.push(purchase);
  if(supabase&&item.currency==="dollars"){
@@ -443,6 +556,6 @@ const server=createServer(async(req,res)=>{
  if(req.url==="/telegram/"+env.WEBHOOK_SECRET&&req.method==="POST"){try{await webhookCallback(bot,"http",{secretToken:env.WEBHOOK_SECRET})(req,res);}catch(e){console.error(e);if(!res.headersSent){res.writeHead(500);res.end("error");}}return;}
  res.writeHead(404);res.end("not found");
 });
-server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);await loadAdminConfig();await bot.api.setMyDescription("LORDS CLUB MAFIA — Telegramdagi premium Mafia olami! Do‘kon, profil, valyuta almashtirish, Geroy, VIP va sovrinlar. Guruhda /game yozib o‘yinni boshlang.");await bot.api.setMyShortDescription("♛ Mafia o‘yini • Do‘kon • Profil • Dollar va olmos almashinuvi");await bot.api.setMyCommands([{command:"start",description:"Botni ishga tushirish"},{command:"game",description:"O‘yinni boshlash uchun lobby"},{command:"startgame",description:"O‘yinni boshlash"},{command:"profil",description:"Profil va balans"},{command:"dokon",description:"O‘yin do‘koni"},{command:"geroy",description:"Geroy darajasi va kuchaytirish"},{command:"sandiq",description:"Super sandiq va VIP"},{command:"money",description:"Dollar balansi"},{command:"give",description:"Olmos yuborish"},{command:"allpara",description:"Guruhdagi barcha para juftliklari"},{command:"parahistory",description:"Shaxsiy para tarixi"},{command:"gpremium",description:"Guruhni premium qilish"},{command:"para",description:"Para so‘rovi"},{command:"mypara",description:"Para juftingiz"},{command:"dpara",description:"Parani bekor qilish"},{command:"help",description:"Buyruqlar ro‘yxati"}]);await bot.api.setChatMenuButton({menu_button:{type:"commands"}});if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
+server.listen(env.PORT,"0.0.0.0",async()=>{console.log("LORDS CLUB listening "+env.PORT);await loadAdminConfig();if(supabase){const {data:heroes,error}=await supabase.from("mafia_heroes").select("owner_id,level");if(!error)for(const h of heroes||[])heroLevels.set(Number(h.owner_id),Number(h.level));else console.error("Hero load failed:",error.message);}await bot.api.setMyDescription("LORDS CLUB MAFIA — Telegramdagi premium Mafia olami! Do‘kon, profil, valyuta almashtirish, Geroy, VIP va sovrinlar. Guruhda /game yozib o‘yinni boshlang.");await bot.api.setMyShortDescription("♛ Mafia o‘yini • Do‘kon • Profil • Dollar va olmos almashinuvi");await bot.api.setMyCommands([{command:"start",description:"Botni ishga tushirish"},{command:"game",description:"O‘yinni boshlash uchun lobby"},{command:"startgame",description:"O‘yinni boshlash"},{command:"profil",description:"Profil va balans"},{command:"dokon",description:"O‘yin do‘koni"},{command:"geroy",description:"Geroy darajasi va kuchaytirish"},{command:"auksion",description:"Olmos auksioni: /auksion soni"},{command:"gauksion",description:"Geroyingizni auksionga qo‘yish"},{command:"sandiq",description:"Super sandiq va VIP"},{command:"money",description:"Dollar balansi"},{command:"give",description:"Olmos yuborish"},{command:"allpara",description:"Guruhdagi barcha para juftliklari"},{command:"parahistory",description:"Shaxsiy para tarixi"},{command:"gpremium",description:"Guruhni premium qilish"},{command:"para",description:"Para so‘rovi"},{command:"mypara",description:"Para juftingiz"},{command:"dpara",description:"Parani bekor qilish"},{command:"help",description:"Buyruqlar ro‘yxati"}]);await bot.api.setChatMenuButton({menu_button:{type:"commands"}});if(env.BOT_TOKEN && env.PUBLIC_URL)await bot.api.setWebhook(new URL("/telegram/"+env.WEBHOOK_SECRET,env.PUBLIC_URL).toString(),{secret_token:env.WEBHOOK_SECRET,allowed_updates:["message","callback_query","my_chat_member"]});});
 process.once("SIGINT",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
 process.once("SIGTERM",()=>{for(const g of games.values())clear(g);server.close();bot.stop();});
