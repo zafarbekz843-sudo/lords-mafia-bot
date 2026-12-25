@@ -293,6 +293,11 @@ bot.callbackQuery(/^auc_stop:([0-9a-f-]+)$/i,async c=>{
  if(error||!r?.ok){await c.answerCallbackQuery({text:"Auksionni yakunlab bo‘lmadi.",show_alert:true});return;}
  pendingAuctionBids.forEach((v,k)=>{if(v.auctionId===id)pendingAuctionBids.delete(k);});
  await c.answerCallbackQuery({text:"Auksion yakunlandi!"});
+ const {data:allBids}=await supabase.from("mafia_auction_bids").select("bidder_id");
+ const refreshIds=new Set<number>([Number(a.seller_id),...(allBids||[]).map((x:any)=>Number(x.bidder_id))]);
+ if(r.winner_id)refreshIds.add(Number(r.winner_id));
+ for(const uid of refreshIds){const {data:row}=await supabase.from("mafia_wallets").select("dollars,diamonds").eq("user_id",uid).maybeSingle();if(row)wallets.set(uid,{dollars:Number(row.dollars),diamonds:Number(row.diamonds)});}
+ if(a.auction_type==="hero"&&r.winner_id){heroLevels.delete(Number(a.seller_id));const {data:owned}=await supabase.from("mafia_heroes").select("level").eq("owner_id",Number(r.winner_id)).maybeSingle();if(owned)heroLevels.set(Number(r.winner_id),Number(owned.level));}
  const {data:bids}=await supabase.from("mafia_auction_bids").select("bidder_id,bidder_name,amount").eq("auction_id",id).order("amount",{ascending:false}).limit(1);
  const winner=bids?.[0];
  if(!winner){
@@ -318,6 +323,7 @@ bot.on("message:text",async c=>{
    await c.reply(msg);return;
   }
   pendingAuctionBids.delete(c.from.id);
+  const {data:updatedWallet}=await supabase.from("mafia_wallets").select("dollars,diamonds").eq("user_id",c.from.id).maybeSingle();if(updatedWallet)wallets.set(c.from.id,{dollars:Number(updatedWallet.dollars),diamonds:Number(updatedWallet.diamonds)});
   await c.reply("✅ Taklif qabul qilindi: "+amount+" "+(await supabase.from("mafia_auctions").select("auction_type").eq("id",pending.auctionId).single()).data?.auction_type==="diamond"?"💵":"💎");
   await refreshAuction(pending.auctionId,pending.chatId,pending.messageId);
  }catch(e){console.error("Auction bid:",e);await c.reply("Taklifni qabul qilishda xatolik. Qayta urinib ko‘ring.");}
