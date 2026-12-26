@@ -562,7 +562,94 @@ function sessionToken(req:any):string{const raw=String(req.headers.cookie||"");c
 function adminAuthorized(req:any):boolean{const token=sessionToken(req),expires=adminSessions.get(token);if(!token||!expires)return false;if(expires<Date.now()){adminSessions.delete(token);return false;}return true;}
 function requireAdmin(req:any,res:any):boolean{if(adminAuthorized(req))return true;res.writeHead(302,{location:"/admin/login","cache-control":"no-store"});res.end();return false;}
 const server=createServer(async(req,res)=>{
+
  const pathname=String(req.url||"").split("?")[0];
+ const sendJson=(status:number,data:any)=>{res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store"});res.end(JSON.stringify(data));};
+ const readJson=async()=>{let raw="";for await(const chunk of req)raw+=chunk.toString();if(raw.length>12_000_000)throw new Error("So‘rov hajmi juda katta.");return JSON.parse(raw||"{}");};
+ const miniUser=()=>{
+  const raw=String(req.headers["x-telegram-init-data"]||"");if(!raw||!env.BOT_TOKEN)return null;
+  const params=new URLSearchParams(raw),hash=params.get("hash");if(!hash)return null;
+  const fields=[...params.entries()].filter(([k])=>k!=="hash").sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>k+"="+v).join("\n");
+  const secret=createHmac("sha256","WebAppData").update(env.BOT_TOKEN).digest();
+  const check=createHmac("sha256",secret).update(fields).digest("hex");
+  if(check.length!==hash.length||!timingSafeEqual(Buffer.from(check),Buffer.from(hash)))return null;
+  const authDate=Number(params.get("auth_date")||0);if(!authDate||Date.now()/1000-authDate>86400)return null;
+  try{const u=JSON.parse(params.get("user")||"{}");return Number.isSafeInteger(u.id)&&u.id>0?{id:Number(u.id),name:String(u.first_name||"Foydalanuvchi").slice(0,80)}:null;}catch{return null;}
+ };
+ if(pathname.startsWith("/miniapp/api/")){
+  if(!supabase){sendJson(503,{error:"Baza ulanmagan."});return;}
+  const user=miniUser();if(!user){sendJson(401,{error:"Telegram orqali qayta oching."});return;}
+  try{
+   const route=pathname.slice("/miniapp/api/".length);
+   if(req.method==="GET"&&route==="profile"){
+    const [{data:w,error:we},{data:h,error:he},{data:l,error:le}]=await Promise.all([
+     supabase.from("mafia_wallets").select("dollars,diamonds").eq("user_id",user.id).maybeSingle(),
+     supabase.from("mafia_heroes").select("hero_name,level").eq("owner_id",user.id).maybeSingle(),
+     supabase.from("lc_like_rewards").select("total_likes,redeemed_likes").eq("user_id",user.id).maybeSingle()
+    ]);
+    if(we||he||le)throw new Error("Profil ma’lumotlarini yuklab bo‘lmadi.");
+    const likes=Math.max(0,Number(l?.total_likes||0)-Number(l?.redeemed_likes||0));
+    sendJson(200,{id:user.id,name:user.name,dollars:Number(w?.dollars||0),diamonds:Number(w?.diamonds||0),availableLikes:likes,heroName:h?.hero_name||"Geroy",heroLevel:Number(h?.level||1),heroLimit:({1:"0",2:"1",3:"3",4:"5",5:"Cheksiz"} as any)[Number(h?.level||1)]||"0"});return;
+   }
+   if(req.method==="GET"&&route==="shop"){
+    const {data,error}=await supabase.from("mafia_shop_items").select("id,name,description,price,currency").eq("enabled",true).order("sort_order");
+    if(error)throw error;sendJson(200,{items:data||[]});return;
+   }
+   if(req.method==="GET"&&route==="stories"){
+    const {data,error}=await supabase.from("lc_stories").select("id,user_id,display_name,media_url,caption,created_at").gt("expires_at",new Date().toISOString()).order("created_at",{ascending:false}).limit(50);
+    if(error)throw error;
+    const items=await Promise.all((data||[]).map(async(row:any)=>{
+     const [{count},{data:liked},{data:comments}]=await Promise.all([
+      supabase.from("lc_story_likes").select("*",{count:"exact",head:true}).eq("story_id",row.id),
+      supabase.from("lc_story_likes").select("story_id").eq("story_id",row.id).eq("user_id",user.id).maybeSingle(),
+      supabase.from("lc_story_comments").select("id,display_name,body,created_at").eq("story_id",row.id).order("created_at",{ascending:true}).limit(20)
+     ]);
+     return {id:row.id,name:row.display_name,caption:row.caption,mediaUrl:row.media_url,createdAt:row.created_at,likes:count||0,liked:!!liked,comments:comments||[]};
+    }));
+    sendJson(200,{items});return;
+   }
+   if(req.method==="POST"&&route==="story"){
+    const body=await readJson(),caption=String(body.caption||"").slice(0,240);
+    let mediaUrl:string|null=null;
+    if(body.mediaBase64){
+     const mime=String(body.mimeType||"");if(!["image/jpeg","image/png","image/webp","video/mp4","video/webm"].includes(mime))throw new Error("Faqat JPG, PNG, WEBP yoki MP4/WEBM yuklang.");
+     const data=Buffer.from(String(body.mediaBase64).replace(/^data:[^,]+,/, ""),"base64");
+     if(!data.length||data.length>8*1024*1024)throw new Error("Fayl 8 MB dan kichik bo‘lishi kerak.");
+     const ext=({ "image/jpeg":"jpg","image/png":"png","image/webp":"webp","video/mp4":"mp4","video/webm":"webm"} as any)[mime];
+     const path=user.id+"/"+Date.now()+"-"+randomBytes(5).toString("hex")+"."+ext;
+     const {error:up}=await supabase.storage.from("lc-stories").upload(path,data,{contentType:mime,upsert:false});
+     if(up)throw new Error("Media yuklanmadi: "+up.message);
+     mediaUrl=supabase.storage.from("lc-stories").getPublicUrl(path).data.publicUrl;
+    }
+    if(!caption&&!mediaUrl)throw new Error("Matn yoki rasm/video tanlang.");
+    const {error}=await supabase.from("lc_stories").insert({user_id:user.id,display_name:user.name,media_url:mediaUrl,caption});
+    if(error)throw error;sendJson(200,{ok:true});return;
+   }
+   if(req.method==="POST"&&route==="story-like"){
+    const body=await readJson(),storyId=String(body.storyId||"");
+    const {data:story,error:se}=await supabase.from("lc_stories").select("user_id").eq("id",storyId).maybeSingle();
+    if(se||!story)throw new Error("Story topilmadi.");if(Number(story.user_id)===user.id)throw new Error("O‘zingizning storyingizga like qo‘ya olmaysiz.");
+    const {data:existing}=await supabase.from("lc_story_likes").select("story_id").eq("story_id",storyId).eq("user_id",user.id).maybeSingle();
+    if(existing){const {error}=await supabase.from("lc_story_likes").delete().eq("story_id",storyId).eq("user_id",user.id);if(error)throw error;}
+    else {const {error}=await supabase.from("lc_story_likes").insert({story_id:storyId,user_id:user.id});if(error)throw error;}
+    sendJson(200,{ok:true});return;
+   }
+   if(req.method==="POST"&&route==="story-comment"){
+    const body=await readJson(),storyId=String(body.storyId||""),comment=String(body.comment||"").trim().slice(0,500);
+    if(!comment)throw new Error("Izoh bo‘sh bo‘lmasin.");
+    const {data:story}=await supabase.from("lc_stories").select("id").eq("id",storyId).maybeSingle();if(!story)throw new Error("Story topilmadi.");
+    const {error}=await supabase.from("lc_story_comments").insert({story_id:storyId,user_id:user.id,display_name:user.name,body:comment});
+    if(error)throw error;sendJson(200,{ok:true});return;
+   }
+   if(req.method==="POST"&&route==="redeem"){
+    const {data,error}=await supabase.rpc("lc_redeem_likes",{p_user_id:user.id});
+    if(error)throw error;if(data?.ok){const {data:w}=await supabase.from("mafia_wallets").select("dollars,diamonds").eq("user_id",user.id).maybeSingle();if(w)wallets.set(user.id,{dollars:Number(w.dollars),diamonds:Number(w.diamonds)});}
+    sendJson(200,data||{ok:false,message:"Almashtirish amalga oshmadi."});return;
+   }
+   sendJson(404,{error:"API yo‘li topilmadi."});return;
+  }catch(e){console.error("Mini App API error:",(e as Error).message);sendJson(400,{error:(e as Error).message||"So‘rov bajarilmadi."});return;}
+ }
+
  if(pathname==="/miniapp"||pathname==="/miniapp/"){res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(miniAppHtml);return;}
  if(pathname==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}
  if(pathname==="/admin/login"&&req.method==="GET"){res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(loginHtml);return;}
