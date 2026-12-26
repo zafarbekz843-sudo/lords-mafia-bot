@@ -90,7 +90,21 @@ const admins = new Set((env.ADMIN_TELEGRAM_IDS||"").split(",").map(Number).filte
 const bot = new Bot(env.BOT_TOKEN);
 const started = Date.now();
 const OWNER_ID = 8907597205;
-const wallet = (id:number) => { if(!wallets.has(id)) wallets.set(id,id===OWNER_ID?{dollars:Number.POSITIVE_INFINITY,diamonds:Number.POSITIVE_INFINITY}:{dollars:0,diamonds:0}); return wallets.get(id)!; };
+const walletNames=new Map<number,string>();
+const walletWriteQueues=new Map<number,Promise<void>>();
+function persistWallet(id:number){
+ if(!supabase||id===OWNER_ID)return;
+ const value=wallets.get(id);if(!value)return;
+ const row={user_id:id,display_name:walletNames.get(id)||String(id),dollars:Number.isFinite(value.dollars)?value.dollars:9999999999,diamonds:Number.isFinite(value.diamonds)?value.diamonds:9999999999};
+ const previous=walletWriteQueues.get(id)||Promise.resolve();
+ const next=previous.then(async()=>{const {error}=await supabase!.from("mafia_wallets").upsert(row,{onConflict:"user_id"});if(error)console.error("Wallet persistence failed:",error.message);});
+ walletWriteQueues.set(id,next);
+}
+const wallet = (id:number) => {
+ if(!wallets.has(id))wallets.set(id,id===OWNER_ID?{dollars:Number.POSITIVE_INFINITY,diamonds:Number.POSITIVE_INFINITY}:{dollars:0,diamonds:0});
+ return new Proxy(wallets.get(id)!,{set(target,key,value){Reflect.set(target,key,value);if(key==="dollars"||key==="diamonds")persistWallet(id);return true;}});
+};
+bot.use(async(ctx,next)=>{if(ctx.from)walletNames.set(ctx.from.id,ctx.from.first_name);await next();});
 const balanceText = (value:number) => Number.isFinite(value)?String(value):"9999+";
 const safe = (s:string) => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 const alive = (g:G) => [...g.players.values()].filter(p=>p.alive);
@@ -598,7 +612,7 @@ const server=createServer(async(req,res)=>{
     ]);
     if(we||he||le)throw new Error("Profil ma’lumotlarini yuklab bo‘lmadi.");
     const likes=Math.max(0,Number(l?.total_likes||0)-Number(l?.redeemed_likes||0));
-    sendJson(200,{id:user.id,name:user.name,dollars:Number(w?.dollars||0),diamonds:Number(w?.diamonds||0),availableLikes:likes,heroName:h?.hero_name||"Geroy",heroLevel:Number(h?.level||1),heroLimit:({1:"0",2:"1",3:"3",4:"5",5:"Cheksiz"} as any)[Number(h?.level||1)]||"0"});return;
+    sendJson(200,{id:user.id,name:user.name,dollars:user.id===OWNER_ID?9999999999:Number(w?.dollars||0),diamonds:user.id===OWNER_ID?9999999999:Number(w?.diamonds||0),availableLikes:likes,heroName:h?.hero_name||"Geroy",heroLevel:Number(h?.level||1),heroLimit:({1:"0",2:"1",3:"3",4:"5",5:"Cheksiz"} as any)[Number(h?.level||1)]||"0"});return;
    }
    if(req.method==="GET"&&route==="shop"){
     const {data,error}=await supabase!.from("mafia_shop_items").select("id,name,description,price,currency").eq("enabled",true).order("sort_order");
