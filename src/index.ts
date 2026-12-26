@@ -136,6 +136,15 @@ bot.command("start",async c=>{const arg=c.match?.trim()||"";if(c.chat.type==="pr
 bot.callbackQuery(/^menu:(profile|shop|hero|chest|para|help)$/,async c=>{const action=c.match[1];await c.answerCallbackQuery();if(action==="profile"){await c.reply(profileText(c.from),{reply_markup:new InlineKeyboard().text("🛍 Do‘kon","profile:shop").text("🔄 Yangilash","profile:refresh")});return;}if(action==="shop"){const w=wallet(c.from.id),kb=new InlineKeyboard();for(const item of shopItems)kb.text(item.name+" — "+(item.currency==="dollars"?"$":"💎")+item.price,"shop:"+item.id).row();kb.text("💱 Valyuta almashtirish","currency:menu").row().text("👤 Profil","profile:refresh");await c.reply("🛍 LORDS CLUB DO‘KONI\n💰 $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+"\n\nBuyumni tanlang:",{reply_markup:kb});return;}if(action==="hero"){await c.reply(heroMenuText(c.from.id),{reply_markup:new InlineKeyboard().text("🛍 Geroyni sotib olish","profile:shop").row().text("👤 Profil","profile:refresh")});return;}if(action==="chest"){await c.reply("🎁 SANDIQLAR\nSuper sandiq va VIP imkoniyatlari uchun /sandiq buyrug‘ini bosing.");return;}if(action==="para"){await c.reply("❤️ PARA\nReply orqali foydalanuvchining xabariga /para deb javob bering. /mypara — juftingiz, /dpara — parani bekor qilish.");return;}await c.reply("♛ LORDS CLUB — YORDAM\n/game — Mega lobby ochish (guruhda)\n/classicgame — Classic\n/supergame — Super\n/realgame — Real\n/zgame — Zombie\n/pgame — Para\n/p2game — Para2\n/startgame — o‘yinni boshlash (admin)\n/profil — profil va balans\n/dokon — do‘kon\n/geroy — Geroy\n/sandiq — sandiqlar\n/para — para so‘rovi\n/money — dollar o‘tkazish\n/give — olmos yuborish");});
 bot.callbackQuery("premium_list",async c=>{if(!supabase){await c.answerCallbackQuery({text:"Ro‘yxat mavjud emas.",show_alert:true});return;}const {data,error}=await supabase.from("mafia_premium_groups").select("chat_id,title,expires_at").gt("expires_at",new Date().toISOString()).order("activated_at",{ascending:false}).limit(30);if(error){await c.answerCallbackQuery({text:"Ro‘yxatni yuklab bo‘lmadi.",show_alert:true});return;}const kb=new InlineKeyboard();let count=0;for(const x of data||[]){let url="";try{const chat=await bot.api.getChat(Number(x.chat_id));if("username" in chat&&chat.username)url="https://t.me/"+chat.username;else{const link=await bot.api.createChatInviteLink(Number(x.chat_id),{creates_join_request:false});url=link.invite_link;}}catch(err){console.error("Premium group link unavailable:",String(err));}if(url){kb.url("👑 "+String(x.title||"Premium guruh"),url).row();count++;}}await c.answerCallbackQuery();await c.reply("👑 PREMIUM GURUHLAR\n\n"+(count?"Quyidagi tugmalardan guruhga o‘ting:":"Hozircha ochiq havolali faol premium guruhlar yo‘q."),{reply_markup:count?kb:undefined});});
 bot.callbackQuery(/^subcheck:(-?\\d+)$/,async c=>{const chatId=Number(c.match[1]),g=games.get(chatId);if(!g||g.phase!=="lobby"){await c.answerCallbackQuery({text:"Lobby faol emas.",show_alert:true});return;}if(!await addLobbyPlayer(chatId,c.from)){await c.answerCallbackQuery({text:"Lobby to‘la yoki yopilgan.",show_alert:true});return;}await c.answerCallbackQuery({text:"Obuna tasdiqlandi, ro‘yxatga qo‘shildingiz!"});try{await c.editMessageText("✅ Obuna tasdiqlandi. Siz lobbyga qo‘shildingiz.");}catch{}});
+bot.on("my_chat_member",async c=>{
+ const update=c.myChatMember,chat=c.chat,status=update.new_chat_member.status;
+ if(!supabase)return;
+ const active=["member","administrator","creator"].includes(status);
+ const title=("title" in chat&&chat.title)||("first_name" in chat&&chat.first_name)||("username" in chat&&chat.username)||String(chat.id);
+ const row={chat_id:chat.id,chat_type:chat.type,title:String(title).slice(0,180),username:("username" in chat?chat.username:null)||null,status:active?"active":status,updated_at:new Date().toISOString()};
+ const {error}=await supabase.from("mafia_connected_chats").upsert(row,{onConflict:"chat_id"});
+ if(error)console.error("Connected chat registry failed:",error.message);
+});
 bot.command("help",c=>c.reply("♛ LORDS CLUB — BUYRUQLAR\n/game — Mega lobby\n/classicgame — Classic\n/supergame — Super\n/realgame — Real\n/zgame — Zombie\n/pgame — Para\n/p2game — Para2\n/startgame — o‘yinni boshlash\n/profil — profil\n/dokon — do‘kon\n/geroy — Geroy darajasi va kuchaytirish\n/sandiq — sandiqlar\n/givawey <sovrin> — giveaway ochish\n/endgivawey — giveaway yakunlash\n/para — Reply orqali ❤️ para so‘rovi\n/dpara — para munosabatini bekor qilish 💔\n/mypara — para juftingiz\n/money — balans / reply orqali dollar\n/give <son> — reply orqali olmos\n/sozlamalar — admin sozlamalari"));
 async function createModeLobby(c:any,mode:GameMode){if(c.chat.type==="private"){await c.reply("Guruhda ishlating.");return;}const old=games.get(c.chat.id);if(old&&old.phase!=="finished"){await c.reply(old.phase==="lobby"?"⚠️ Lobby allaqachon ochiq. Yangi lobby ochish uchun avval eskisini bekor qiling.":"⚠️ O‘yin hali davom etmoqda. /game uni qayta boshlamaydi; avval joriy o‘yin tugashini kuting.");return;}const saved=await loadRegisteredPlayers(c.chat.id);if(old)clear(old);const players=new Map<number,P>([...saved].map(([id,p])=>[id,{...p,alive:true,role:undefined}]));const g:G={chat:c.chat.id,owner:c.from!.id,mode,phase:"lobby",day:0,players,votes:new Map(),trial:new Map(),actions:new Map(),heroUses:new Map()};games.set(g.chat,g);registeredPlayers.set(g.chat,players);const me=await bot.api.getMe();const sent=await c.reply(lobbyText(g),{parse_mode:"HTML",reply_markup:new InlineKeyboard().url("🎮 Qo‘shilish","https://t.me/"+me.username+"?start=join_"+g.chat)});g.lobbyMessageId=sent.message_id;await persistGame(g,"lobby_created");}
 bot.command("game",c=>createModeLobby(c,"mega"));
@@ -689,6 +698,38 @@ const server=createServer(async(req,res)=>{
    shopItems=items.filter((x:any)=>x.enabled).map((x:any)=>({id:x.id,name:x.name,description:x.description,price:x.price,currency:x.currency}));
    res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true}));return;
   }catch(e){res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:(e as Error).message||"Saqlashda xatolik"}));return;}
+ }
+ if(pathname==="/admin/api/connected-chats"&&req.method==="GET"){
+  if(!requireAdmin(req,res))return;
+  if(!supabase){sendJson(503,{error:"Supabase ulanmagan."});return;}
+  const {data,error}=await supabase.from("mafia_connected_chats").select("chat_id,chat_type,title,username,status,updated_at").eq("status","active").order("updated_at",{ascending:false}).limit(1000);
+  if(error){sendJson(500,{error:"Ulangan chatlarni yuklab bo‘lmadi."});return;}
+  sendJson(200,{chats:data||[]});return;
+ }
+ if(pathname==="/admin/api/broadcast"&&req.method==="POST"){
+  if(!requireAdmin(req,res))return;
+  if(!supabase){sendJson(503,{error:"Supabase ulanmagan."});return;}
+  try{
+   const body=await readJson(),message=String(body.message||"").trim();
+   if(!message||message.length>4096)throw new Error("Xabar 1–4096 belgi bo‘lishi kerak.");
+   const selected=Array.isArray(body.chat_ids)?body.chat_ids.map((x:any)=>Number(x)).filter((x:number)=>Number.isSafeInteger(x)):[];
+   let query=supabase.from("mafia_connected_chats").select("chat_id,title,status").eq("status","active");
+   if(selected.length)query=query.in("chat_id",selected);
+   const {data:targets,error}=await query;
+   if(error)throw error;
+   if(!targets?.length)throw new Error("Yuborish uchun faol guruh yoki kanal topilmadi.");
+   let sent=0,failed=0;const failures:any[]=[];
+   for(const target of targets){
+    try{await bot.api.sendMessage(Number(target.chat_id),message);sent++;}
+    catch(e){failed++;const detail=String((e as Error).message||e).slice(0,220);failures.push({title:target.title,chat_id:target.chat_id,error:detail});
+     if(/chat not found|bot was kicked|not enough rights|have no rights|forbidden/i.test(detail)){
+      await supabase.from("mafia_connected_chats").update({status:"needs_attention",updated_at:new Date().toISOString()}).eq("chat_id",target.chat_id);
+     }
+    }
+    await new Promise(resolve=>setTimeout(resolve,45));
+   }
+   sendJson(200,{ok:true,total:targets.length,sent,failed,failures:failures.slice(0,30)});return;
+  }catch(e){sendJson(400,{error:(e as Error).message||"Xabar tarqatilmadi."});return;}
  }
  if(pathname==="/admin/api/channels"&&req.method==="GET"){
   if(!requireAdmin(req,res))return;
