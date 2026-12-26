@@ -9,7 +9,7 @@ export const DEFAULT_GAME_SETTINGS = {
 } as const;
 
 export type GamePhase = "lobby" | "day" | "voting" | "trial" | "night" | "finished" | "cancelled";
-export type Team = "town" | "mafia" | "solo";
+export type Team = "town" | "mafia" | "solo" | "zombie";
 
 export const ROLE_RULES_NEED_CLARIFICATION = [
   "Komissarning Doktor hiylasi paytidagi aniq harakati",
