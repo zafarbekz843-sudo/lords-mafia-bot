@@ -61,7 +61,7 @@ function shuffle<T>(items: T[], random: () => number): T[] {
 
 export type RolePoolConfig = { key:string; enabled:boolean; random_enabled:boolean; min_players:number; team:Team; name:string; description:string; action?:string };
 
-export function shuffledRoles(playerCount: number, random = Math.random, configured?: RolePoolConfig[]): RoleDefinition[] {
+export function shuffledRoles(playerCount: number, random = Math.random, configured?: RolePoolConfig[], excludeCivilians = false): RoleDefinition[] {
   if (!Number.isInteger(playerCount) || playerCount < 4 || playerCount > 40) {
     throw new RangeError("O‘yinchilar soni 4 dan 40 gacha bo‘lishi kerak.");
   }
@@ -69,7 +69,7 @@ export function shuffledRoles(playerCount: number, random = Math.random, configu
   // Solo roles stay disabled until their independent win conditions are implemented.
   const mafiaCount = Math.max(1, Math.ceil(playerCount / 4));
   const mafiaPool = shuffle(ROLES.filter(role => role.team === "mafia"), random);
-  const townPool = shuffle(ROLES.filter(role => role.team === "town"), random);
+  const townPool = shuffle(ROLES.filter(role => role.team === "town" && (!excludeCivilians || role.key !== "tinch_aholi")), random);
   const don = mafiaPool.find(role => role.key === "don");
   if (!don || mafiaCount > mafiaPool.length || playerCount - mafiaCount > townPool.length) {
     throw new Error("Bu o‘yinchilar soni uchun rollar tarkibi mavjud emas.");
