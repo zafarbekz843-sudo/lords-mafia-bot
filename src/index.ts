@@ -138,7 +138,7 @@ bot.callbackQuery("premium_list",async c=>{if(!supabase){await c.answerCallbackQ
 bot.callbackQuery(/^subcheck:(-?\\d+)$/,async c=>{const chatId=Number(c.match[1]),g=games.get(chatId);if(!g||g.phase!=="lobby"){await c.answerCallbackQuery({text:"Lobby faol emas.",show_alert:true});return;}if(!await addLobbyPlayer(chatId,c.from)){await c.answerCallbackQuery({text:"Lobby to‘la yoki yopilgan.",show_alert:true});return;}await c.answerCallbackQuery({text:"Obuna tasdiqlandi, ro‘yxatga qo‘shildingiz!"});try{await c.editMessageText("✅ Obuna tasdiqlandi. Siz lobbyga qo‘shildingiz.");}catch{}});
 bot.on("my_chat_member",async c=>{
  const update=c.myChatMember,chat=c.chat,status=update.new_chat_member.status;
- if(!supabase)return;
+ if(!supabase||!["group","supergroup","channel"].includes(chat.type))return;
  const active=["member","administrator","creator"].includes(status);
  const title=("title" in chat&&chat.title)||("first_name" in chat&&chat.first_name)||("username" in chat&&chat.username)||String(chat.id);
  const row={chat_id:chat.id,chat_type:chat.type,title:String(title).slice(0,180),username:("username" in chat?chat.username:null)||null,status:active?"active":status,updated_at:new Date().toISOString()};
@@ -713,6 +713,7 @@ const server=createServer(async(req,res)=>{
    const body=await readJson(),message=String(body.message||"").trim();
    if(!message||message.length>4096)throw new Error("Xabar 1–4096 belgi bo‘lishi kerak.");
    const selected=Array.isArray(body.chat_ids)?body.chat_ids.map((x:any)=>Number(x)).filter((x:number)=>Number.isSafeInteger(x)):[];
+   if(!selected.length)throw new Error("Kamida bitta chatni tanlang.");
    let query=supabase.from("mafia_connected_chats").select("chat_id,title,status").eq("status","active");
    if(selected.length)query=query.in("chat_id",selected);
    const {data:targets,error}=await query;
