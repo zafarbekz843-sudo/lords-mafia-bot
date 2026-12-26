@@ -563,6 +563,7 @@ function adminAuthorized(req:any):boolean{const token=sessionToken(req),expires=
 function requireAdmin(req:any,res:any):boolean{if(adminAuthorized(req))return true;res.writeHead(302,{location:"/admin/login","cache-control":"no-store"});res.end();return false;}
 const server=createServer(async(req,res)=>{
  const pathname=String(req.url||"").split("?")[0];
+ if(pathname==="/miniapp"||pathname==="/miniapp/"){res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(miniAppHtml);return;}
  if(pathname==="/health"){res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({ok:true,uptime:Math.floor((Date.now()-started)/1000),games:games.size}));return;}
  if(pathname==="/admin/login"&&req.method==="GET"){res.writeHead(200,{"content-type":"text/html; charset=utf-8","cache-control":"no-store"});res.end(loginHtml);return;}
  if(pathname==="/admin/login"&&req.method==="POST"){
