@@ -727,6 +727,11 @@ const server=createServer(async(req,res)=>{
   try{
    const body=await readJson(),message=String(body.message||"").trim();
    if(!message||message.length>4096)throw new Error("Xabar 1–4096 belgi bo‘lishi kerak.");
+   const photoUrl=String(body.photo_url||"").trim(),buttonText=String(body.button_text||"").trim().slice(0,64),buttonUrl=String(body.button_url||"").trim();
+   if(photoUrl){let u:URL;try{u=new URL(photoUrl);}catch{throw new Error("Rasm URL noto‘g‘ri.");}if(u.protocol!=="https:")throw new Error("Rasm havolasi HTTPS bo‘lishi kerak.");if(message.length>1024)throw new Error("Rasm bilan yuboriladigan matn 1024 belgidan oshmasin.");}
+   if(Boolean(buttonText)!==Boolean(buttonUrl))throw new Error("Tugma nomi va havolasini ikkalasini ham kiriting.");
+   if(buttonUrl){let u:URL;try{u=new URL(buttonUrl);}catch{throw new Error("Tugma havolasi noto‘g‘ri.");}if(u.protocol!=="https:")throw new Error("Tugma havolasi HTTPS bo‘lishi kerak.");}
+   const markup=buttonText?new InlineKeyboard().url(buttonText,buttonUrl):undefined;
    const selected=Array.isArray(body.chat_ids)?body.chat_ids.map((x:any)=>Number(x)).filter((x:number)=>Number.isSafeInteger(x)):[];
    if(!selected.length)throw new Error("Kamida bitta chatni tanlang.");
    let query=supabase.from("mafia_connected_chats").select("chat_id,title,status").eq("status","active");
@@ -736,7 +741,7 @@ const server=createServer(async(req,res)=>{
    if(!targets?.length)throw new Error("Yuborish uchun faol guruh yoki kanal topilmadi.");
    let sent=0,failed=0;const failures:any[]=[];
    for(const target of targets){
-    try{await bot.api.sendMessage(Number(target.chat_id),message);sent++;}
+    try{if(photoUrl)await bot.api.sendPhoto(Number(target.chat_id),photoUrl,{caption:message,reply_markup:markup});else await bot.api.sendMessage(Number(target.chat_id),message,{reply_markup:markup});sent++;}
     catch(e){failed++;const detail=String((e as Error).message||e).slice(0,220);failures.push({title:target.title,chat_id:target.chat_id,error:detail});
      if(/chat not found|bot was kicked|not enough rights|have no rights|forbidden/i.test(detail)){
       await supabase.from("mafia_connected_chats").update({status:"needs_attention",updated_at:new Date().toISOString()}).eq("chat_id",target.chat_id);
