@@ -160,6 +160,15 @@ bot.on("my_chat_member",async c=>{
  const {error}=await supabase.from("mafia_connected_chats").upsert(row,{onConflict:"chat_id"});
  if(error)console.error("Connected chat registry failed:",error.message);
 });
+bot.command("ulash",async c=>{
+ if(c.chat.type==="private"){await c.reply("Bu buyruqni bot ulangan guruhda ishlating.");return;}
+ if(c.from!.id!==OWNER_ID&&!await canAdmin(c.from!.id,c.chat.id)){await c.reply("Faqat guruh admini chatni ro‘yxatga qo‘sha oladi.");return;}
+ if(!supabase){await c.reply("Supabase ulanmagan.");return;}
+ const title=("title" in c.chat&&c.chat.title)||("username" in c.chat&&c.chat.username)||String(c.chat.id);
+ const {error}=await supabase.from("mafia_connected_chats").upsert({chat_id:c.chat.id,chat_type:c.chat.type,title:String(title).slice(0,180),username:("username" in c.chat?c.chat.username:null)||null,status:"active",updated_at:new Date().toISOString()},{onConflict:"chat_id"});
+ if(error){console.error("Manual chat registration failed:",error.message);await c.reply("Chatni ro‘yxatga qo‘shib bo‘lmadi.");return;}
+ await c.reply("✅ Bu guruh LORDS CLUB xabarlar ro‘yxatiga qo‘shildi. Endi Super Admin panelidan xabar yuborishingiz mumkin.");
+});
 bot.command("help",c=>c.reply("♛ LORDS CLUB — BUYRUQLAR\n/game — Mega lobby\n/classicgame — Classic\n/supergame — Super\n/realgame — Real\n/zgame — Zombie\n/pgame — Para\n/p2game — Para2\n/startgame — o‘yinni boshlash\n/profil — profil\n/dokon — do‘kon\n/geroy — Geroy darajasi va kuchaytirish\n/sandiq — sandiqlar\n/givawey <sovrin> — giveaway ochish\n/endgivawey — giveaway yakunlash\n/para — Reply orqali ❤️ para so‘rovi\n/dpara — para munosabatini bekor qilish 💔\n/mypara — para juftingiz\n/money — balans / reply orqali dollar\n/give <son> — reply orqali olmos\n/sozlamalar — admin sozlamalari"));
 async function createModeLobby(c:any,mode:GameMode){if(c.chat.type==="private"){await c.reply("Guruhda ishlating.");return;}const old=games.get(c.chat.id);if(old&&old.phase!=="finished"){await c.reply(old.phase==="lobby"?"⚠️ Lobby allaqachon ochiq. Yangi lobby ochish uchun avval eskisini bekor qiling.":"⚠️ O‘yin hali davom etmoqda. /game uni qayta boshlamaydi; avval joriy o‘yin tugashini kuting.");return;}const saved=await loadRegisteredPlayers(c.chat.id);if(old)clear(old);const players=new Map<number,P>([...saved].map(([id,p])=>[id,{...p,alive:true,role:undefined}]));const g:G={chat:c.chat.id,owner:c.from!.id,mode,phase:"lobby",day:0,players,votes:new Map(),trial:new Map(),actions:new Map(),heroUses:new Map()};games.set(g.chat,g);registeredPlayers.set(g.chat,players);const me=await bot.api.getMe();const sent=await c.reply(lobbyText(g),{parse_mode:"HTML",reply_markup:new InlineKeyboard().url("🎮 Qo‘shilish","https://t.me/"+me.username+"?start=join_"+g.chat)});g.lobbyMessageId=sent.message_id;await persistGame(g,"lobby_created");}
 bot.command("game",c=>createModeLobby(c,"mega"));
