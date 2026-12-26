@@ -150,33 +150,35 @@ bot.callbackQuery("gpremium:cancel",async c=>{await c.answerCallbackQuery({text:
 bot.callbackQuery("gpremium:confirm",async c=>{const chat=c.chat;if(!chat||chat.type==="private"){await c.answerCallbackQuery({text:"Guruhda ishlating.",show_alert:true});return;}const m=await bot.api.getChatMember(chat.id,c.from.id).catch(()=>null);if(!m||!(m.status==="creator"||m.status==="administrator")){await c.answerCallbackQuery({text:"Faqat guruh admini xarid qila oladi.",show_alert:true});return;}const {data:setting}=await supabase!.from("mafia_group_settings").select("premium_enabled").eq("chat_id",chat.id).maybeSingle();if(setting?.premium_enabled===false){await c.answerCallbackQuery({text:"Premium xarid o‘chirilgan.",show_alert:true});return;}const {data:exists}=await supabase!.from("mafia_premium_groups").select("expires_at").eq("chat_id",chat.id).maybeSingle();if(exists?.expires_at&&new Date(exists.expires_at).getTime()>Date.now()){await c.answerCallbackQuery({text:"Guruh allaqachon Premium.",show_alert:true});return;}const owner=c.from.id===OWNER_ID;const w=wallet(c.from.id);let bal=w.diamonds;if(!owner){const {data:db,error}=await supabase!.from("mafia_wallets").select("diamonds,dollars").eq("user_id",c.from.id).maybeSingle();if(error){await c.answerCallbackQuery({text:"Balansni tekshirib bo‘lmadi.",show_alert:true});return;}bal=Number(db?.diamonds??w.diamonds);if(!Number.isFinite(bal)||bal<45){await c.answerCallbackQuery({text:"Balans yetarli emas. 45 💎 kerak. Balans: "+(Number.isFinite(bal)?bal:0)+" 💎",show_alert:true});return;}const dollars=Number(db?.dollars??(Number.isFinite(w.dollars)?w.dollars:0));const {error:de}=await supabase!.from("mafia_wallets").upsert({user_id:c.from.id,display_name:c.from.first_name,dollars,diamonds:bal-45},{onConflict:"user_id"});if(de){console.error("Premium wallet debit failed:",de.message);await c.answerCallbackQuery({text:"Olmos yechilmadi. Qayta urinib ko‘ring.",show_alert:true});return;}}const expires=new Date(Date.now()+MONTH_MS).toISOString();const {error}=await supabase!.from("mafia_premium_groups").upsert({chat_id:chat.id,title:chat.title||"Premium guruh",purchased_by:c.from.id,paid_diamonds:owner?0:45,activated_at:new Date().toISOString(),expires_at:expires},{onConflict:"chat_id"});if(error){if(!owner){const {data:db}=await supabase!.from("mafia_wallets").select("dollars,diamonds").eq("user_id",c.from.id).maybeSingle();if(db)await supabase!.from("mafia_wallets").upsert({user_id:c.from.id,display_name:c.from.first_name,dollars:Number(db.dollars),diamonds:Number(db.diamonds)+45},{onConflict:"user_id"});}console.error("Premium activation failed:",error.message);await c.answerCallbackQuery({text:"Faollashtirib bo‘lmadi. Olmos qaytarildi.",show_alert:true});return;}if(!owner){w.diamonds=bal-45;}await c.answerCallbackQuery({text:"Premium 1 oyga faollashtirildi!"});await c.editMessageText("👑 PREMIUM GURUH FAOLLASHTIRILDI!\n"+safe(chat.title||"Guruh")+"\n📅 30 kun\n⏳ Tugash sanasi: "+new Date(expires).toLocaleDateString("uz-UZ")+"\n"+(owner?"👑 Egasi uchun bepul":"💎 45 olmos yechildi."));});
 bot.command("money",async c=>{
  const p=(c.match?.trim()||"").split(/\\s+/),n=Number(p[0]),comment=p.slice(1).join(" ").slice(0,180),to=c.message?.reply_to_message?.from;
- if(to&&to.id!==c.from!.id&&Number.isSafeInteger(n)&&n>0){
-  const kb=new InlineKeyboard().text("✅ Tasdiqlash","moneyok:"+to.id+":"+n+":"+encodeURIComponent(comment||"-")).text("❌ Bekor qilish","moneycancel");
-  await c.reply("💸 Pul o‘tkazmasi\n\nYuboruvchi: "+safe(c.from!.first_name)+"\nQabul qiluvchi: "+safe(to.first_name)+"\nSumma: $"+n+"\nKomissiya: 0% — yo‘q\nQabul qiluvchi oladi: $"+n+(comment?"\n📝 Izoh: "+safe(comment):""),{reply_markup:kb});return;
- }
- const w=wallet(c.from!.id);
- await c.reply("💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+"\n1💎 = $1000\n\nPul yuborish: boshqa foydalanuvchi xabariga Reply qilib /money 100 izoh yozing.");
-});
-bot.callbackQuery("moneycancel",async c=>{await c.answerCallbackQuery({text:"Bekor qilindi."});await c.editMessageText("❌ O‘tkazma bekor qilindi.");});
-bot.callbackQuery(/^moneyok:(\\d+):(\\d+):(.+)$/,async c=>{
- const to=Number(c.match[1]!),n=Number(c.match[2]!),comment=decodeURIComponent(c.match[3]!)==="-"?"":decodeURIComponent(c.match[3]!),from=c.from.id;
- if(!supabase){await c.answerCallbackQuery({text:"Baza ulanmagan.",show_alert:true});return;}
+ if(!to||to.is_bot||to.id===c.from!.id||!Number.isSafeInteger(n)||n<=0){const w=wallet(c.from!.id);await c.reply("💰 Balans: $"+balanceText(w.dollars)+" | 💎 "+balanceText(w.diamonds)+"\\n1💎 = $1000\\n\\nPul yuborish: boshqa foydalanuvchi xabariga Reply qilib /money 100 izoh yozing.");return;}
+ if(!supabase){await c.reply("Baza ulanmagan.");return;}
  try{
-  const {data:sender}=await supabase!.from("mafia_wallets").select("dollars,diamonds").eq("user_id",from).maybeSingle();
-  if(!sender){await c.answerCallbackQuery({text:"Balans topilmadi.",show_alert:true});return;}
-  let name="Foydalanuvchi";try{const x=await bot.api.getChat(to);if("first_name" in x)name=x.first_name||name;}catch{}
-  const {data:r,error}=await supabase!.rpc("mafia_transfer_money",{p_sender_id:from,p_sender_name:c.from.first_name,p_recipient_id:to,p_recipient_name:name,p_amount:n,p_comment:comment||null});
+  await auctionWallet(c.from!.id,c.from!.first_name);
+  let name=to.first_name||"Foydalanuvchi";
+  const {data:r,error}=await supabase.rpc("mafia_transfer_money",{p_sender_id:c.from!.id,p_sender_name:c.from!.first_name,p_recipient_id:to.id,p_recipient_name:name,p_amount:n,p_comment:comment||null});
   if(error)throw error;
-  if(!r?.ok){await c.answerCallbackQuery({text:r?.reason==="balance"?"Balans yetarli emas.":"O‘tkazma bajarilmadi.",show_alert:true});return;}
-  for(const uid of [from,to]){const {data:w}=await supabase!.from("mafia_wallets").select("dollars,diamonds").eq("user_id",uid).maybeSingle();if(w)wallets.set(uid,{dollars:Number(w.dollars),diamonds:Number(w.diamonds)});}
-  await c.answerCallbackQuery({text:"Komissiyasiz pul yuborildi!"});
-  await c.editMessageText("✅ O‘tkazma muvaffaqiyatli!\n💵 Yuborildi: $"+n+"\n💸 Komissiya: $0\n👤 Qabul qiluvchi: "+safe(name));
-  const chatId=c.callbackQuery.message?.chat.id;
-  if(chatId)await bot.api.sendMessage(chatId,"💸 "+safe(c.from.first_name)+" ➜ "+safe(name)+" | 💵 "+n+"$"+(comment?" | 📝 "+safe(comment):""));
- }catch(e){console.error("Money transfer failed:",e);await c.answerCallbackQuery({text:"O‘tkazmada xatolik.",show_alert:true});}
+  if(!r?.ok){await c.reply(r?.reason==="balance"?"❌ Dollar balansi yetarli emas.":"❌ O‘tkazma bajarilmadi.");return;}
+  for(const uid of [c.from!.id,to.id]){const {data:w}=await supabase.from("mafia_wallets").select("dollars,diamonds").eq("user_id",uid).maybeSingle();if(w)wallets.set(uid,{dollars:Number(w.dollars),diamonds:Number(w.diamonds)});}
+  await c.reply("✅ "+safe(c.from!.first_name)+" ➜ "+safe(name)+"\\n💵 $"+n+" yuborildi."+(comment?"\\n📝 "+safe(comment):""));
+ }catch(e){console.error("Money transfer failed:",e);await c.reply("❌ O‘tkazmada xatolik yuz berdi.");}
 });
-bot.command("give",async c=>{const n=Number(c.match?.trim()),to=c.message?.reply_to_message?.from?.id,w=wallet(c.from!.id);if(!to||!Number.isSafeInteger(n)||n<=0||w.diamonds<n){await c.reply("Reply qilib /give <olmos> yozing. Balansni tekshiring.");return;}w.diamonds-=n;wallet(to).diamonds+=n;await c.reply(n+" 💎 yuborildi.");});
-
+bot.command("give",async c=>{
+ const n=Number((c.match||"").trim()),to=c.message?.reply_to_message?.from;
+ if(!to||to.is_bot||to.id===c.from!.id||!Number.isSafeInteger(n)||n<=0){await c.reply("Boshqa foydalanuvchi xabariga Reply qilib /give <olmos> yozing.");return;}
+ if(!supabase){await c.reply("Baza ulanmagan.");return;}
+ try{
+  const sender=await auctionWallet(c.from!.id,c.from!.first_name),recipient=await auctionWallet(to.id,to.first_name||"Foydalanuvchi");
+  if(Number(sender.diamonds)<n){await c.reply("❌ Olmos balansi yetarli emas.");return;}
+  const {data:sw,error:se}=await supabase.from("mafia_wallets").update({diamonds:Number(sender.diamonds)-n}).eq("user_id",c.from!.id).gte("diamonds",n).select("dollars,diamonds").maybeSingle();
+  if(se)throw se;
+  if(!sw){await c.reply("❌ Olmos balansi yetarli emas.");return;}
+  const {data:rw,error:re}=await supabase.from("mafia_wallets").update({diamonds:Number(recipient.diamonds)+n}).eq("user_id",to.id).select("dollars,diamonds").single();
+  if(re||!rw){await supabase.from("mafia_wallets").update({diamonds:Number(sender.diamonds)}).eq("user_id",c.from!.id);throw re||new Error("Qabul qiluvchi balansi yangilanmadi");}
+  wallets.set(c.from!.id,{dollars:Number(sw.dollars),diamonds:Number(sw.diamonds)});
+  wallets.set(to.id,{dollars:Number(rw.dollars),diamonds:Number(rw.diamonds)});
+  await c.reply("✅ "+safe(c.from!.first_name)+" ➜ "+safe(to.first_name||"Foydalanuvchi")+"\\n💎 "+n+" ta olmos yuborildi.");
+ }catch(e){console.error("Diamond transfer failed:",e);await c.reply("❌ Olmos o‘tkazishda xatolik yuz berdi.");}
+});
 bot.callbackQuery(/^vote:(\d+)$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id),id=c.from.id,t=Number(c.match[1]!);if(!g||g.phase!=="vote"||!g.players.get(id)?.alive||!g.players.get(t)?.alive||g.votes.has(id)){await c.answerCallbackQuery({text:"Ovoz qabul qilinmadi."});return;}g.votes.set(id,t);await c.answerCallbackQuery({text:"Ovozingiz qabul qilindi."});});
 bot.callbackQuery(/^trial:([yn])$/,async c=>{const g=games.get(c.callbackQuery.message!.chat.id);if(!g||g.phase!=="trial"||!g.players.get(c.from.id)?.alive||g.trial.has(c.from.id)){await c.answerCallbackQuery({text:"Ovoz yopiq yoki takroriy."});return;}g.trial.set(c.from.id,c.match[1]==="y");await c.answerCallbackQuery({text:"Qabul qilindi."});const yes=[...g.trial.values()].filter(Boolean).length,no=[...g.trial.values()].filter(x=>!x).length;try{await c.editMessageText("⚖️ Sud ovozi\n👍 "+yes+" | 👎 "+no);}catch{}});
 bot.callbackQuery(/^act:(\d+)$/,async c=>{const g=[...games.values()].find(x=>x.phase==="night"&&x.players.has(c.from.id)),t=Number(c.match[1]),actor=g?.players.get(c.from.id);if(!g||!actor?.alive||!g.players.get(t)?.alive||g.actions.has(c.from.id)){await c.answerCallbackQuery({text:"Harakat qabul qilinmadi."});return;}if(actor.role?.key==="hero"){const level=heroLevel(c.from.id),limit=level>=5?Infinity:level===4?5:level===3?3:level===2?1:0,used=g.heroUses.get(c.from.id)||0;if(used>=limit){await c.answerCallbackQuery({text:"🥷 Hujum limitingiz tugagan.",show_alert:true});return;}g.heroUses.set(c.from.id,used+1);}g.actions.set(c.from.id,t);await c.answerCallbackQuery({text:actor.role?.key==="hero"?"🥷 Hujum urinish hisoblandi!":"Nishon belgilandi."});try{await c.editMessageText("✅ Tanlov saqlandi.");}catch{}});
